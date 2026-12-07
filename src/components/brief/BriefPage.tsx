@@ -1518,22 +1518,18 @@ export default function BriefPage({ id }: { id: string }) {
                           </div>
                         </Fq>
                         <Fq k="styleNote" optional>
-                          {F.store ? (
-                            <Area
-                              value={a.styleNote}
-                              onChange={(v) => set("styleNote", v)}
-                              rows={3}
-                              mic={canSpeak}
-                              qid="look_styleNote"
-                              placeholder="למשל: נקי ובהיר, תחושה של בוטיק"
-                            />
-                          ) : (
-                            <Text
-                              value={a.styleNote}
-                              onChange={(v) => set("styleNote", v)}
-                              placeholder="למשל: לא אוהב ורוד, רוצה שירגיש כמו בוטיק"
-                            />
-                          )}
+                          <Area
+                            value={a.styleNote}
+                            onChange={(v) => set("styleNote", v)}
+                            rows={6}
+                            mic={canSpeak}
+                            qid={F.store ? "look_styleNote" : undefined}
+                            placeholder={
+                              F.store
+                                ? "למשל: חנות תכשיטים עדינה. רקע בהיר ומרווח, תמונות גדולות של המוצרים. בדף הבית באנר עם התכשיט הכי יפה ומתחתיו המוצרים החדשים. תחושה של בוטיק יוקרתי ולא של מבצעים."
+                                : "למשל: נקי ומרווח, תמונות גדולות, בלי צבעים בוהקים. שירגיש מקצועי ורגוע, כמו משרד אדריכלים. לא אוהב ורוד."
+                            }
+                          />
                         </Fq>
                       </>
                     )}
@@ -2179,9 +2175,16 @@ function CustomField({
   return (
     <Q label={q.label} hint={q.hint} help={q.help} important={q.important}>
       {q.type === "text" ? (
-        <Text value={text} onChange={onChange} />
+        <Text value={text} onChange={onChange} placeholder={q.example} />
       ) : q.type === "long" ? (
-        <Area value={text} onChange={onChange} rows={3} mic={mic} qid={q.id} />
+        <Area
+          value={text}
+          onChange={onChange}
+          rows={q.example ? 5 : 3}
+          mic={mic}
+          qid={q.id}
+          placeholder={q.example}
+        />
       ) : q.type === "cats" ? (
         <CatsField q={q} value={value} onChange={onChange} />
       ) : q.type === "list" ? (

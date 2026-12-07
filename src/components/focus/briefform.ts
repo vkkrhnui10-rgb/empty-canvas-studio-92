@@ -194,6 +194,8 @@ export interface CustomQ {
   hint?: string;
   /** a longer explanation the client can open ("מה זה?") */
   help?: string;
+  /** a concrete example shown inside the empty answer box */
+  example?: string;
   /** shows a "חשוב" tag next to the question */
   important?: boolean;
   options?: string[];
@@ -339,6 +341,8 @@ export function cleanForm(raw: unknown): BriefForm {
       if (h) c.hint = h;
       const help = str(q.help, 800);
       if (help) c.help = help;
+      const example = str(q.example, 400);
+      if (example) c.example = example;
       if (q.important === true) c.important = true;
       const o = opts(q.options);
       if ((c.type === "single" || c.type === "multi") && o) c.options = o;

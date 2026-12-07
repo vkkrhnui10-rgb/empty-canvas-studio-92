@@ -2096,6 +2096,7 @@ function Q({
   children: React.ReactNode;
 }) {
   const id = React.useId();
+  const store = React.useContext(StoreCtx);
   return (
     <div className="bf-q" role="group" aria-labelledby={id}>
       <label
@@ -2106,7 +2107,7 @@ function Q({
         }
       >
         {label}
-        {optional && <em>{typeof optional === "string" ? optional : "לא חובה"}</em>}
+        {optional && !store?.on && <em>{typeof optional === "string" ? optional : "לא חובה"}</em>}
         {hint && <small>{hint}</small>}
       </label>
       {help && (

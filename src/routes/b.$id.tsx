@@ -5,7 +5,7 @@ const BriefPage = React.lazy(() => import("@/components/brief/BriefPage"));
 
 /** the client's website questionnaire — a public link, no sign-in */
 export const Route = createFileRoute("/b/$id")({
-  head: () => ({
+  head: ({ params }) => ({
     meta: [
       { title: "שאלון אפיון לאתר" },
       { name: "description", content: "כמה שאלות קצרות כדי שנוכל לבנות לכם את האתר." },
@@ -13,7 +13,11 @@ export const Route = createFileRoute("/b/$id")({
       { name: "theme-color", content: "#ffffff" },
       { property: "og:title", content: "שאלון אפיון לאתר" },
       { property: "og:description", content: "כמה שאלות קצרות, בערך 5 דקות." },
+      { property: "og:type", content: "website" },
+      { property: "og:url", content: `https://rimonz.lovable.app/b/${params.id}` },
+      { name: "twitter:card", content: "summary" },
     ],
+    links: [{ rel: "canonical", href: `https://rimonz.lovable.app/b/${params.id}` }],
   }),
   component: BriefRoute,
 });

@@ -372,4 +372,4 @@ export async function syncNow() {
 }
 
 /** where Grow should send events (the published Lovable site hosts the server route) */
-export const WEBHOOK_BASE = "https://empty-canvas-studio-92.lovable.app/api/grow/webhook";
+export const WEBHOOK_BASE = "https://rimonz.lovable.app/api/grow/webhook";

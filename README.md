@@ -4,7 +4,7 @@
 
 This project was built with [Lovable](https://lovable.dev).
 
-**Live app**: https://empty-canvas-studio-92.lovable.app
+**Live app**: https://rimonz.lovable.app
 
 ## Build with Lovable
 

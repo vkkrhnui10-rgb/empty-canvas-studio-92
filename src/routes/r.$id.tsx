@@ -5,7 +5,7 @@ const ReviewPage = React.lazy(() => import("@/components/review/ReviewPage"));
 
 /** the client's design review — the live site with pinned notes; a public link, no sign-in */
 export const Route = createFileRoute("/r/$id")({
-  head: () => ({
+  head: ({ params }) => ({
     meta: [
       { title: "משוב על האתר" },
       { name: "description", content: "עוברים על האתר ומסמנים מה לשנות." },
@@ -13,7 +13,11 @@ export const Route = createFileRoute("/r/$id")({
       { name: "theme-color", content: "#ffffff" },
       { property: "og:title", content: "משוב על האתר שלכם" },
       { property: "og:description", content: "עוברים על האתר, לוחצים על מה שרוצים לשנות וכותבים." },
+      { property: "og:type", content: "website" },
+      { property: "og:url", content: `https://rimonz.lovable.app/r/${params.id}` },
+      { name: "twitter:card", content: "summary" },
     ],
+    links: [{ rel: "canonical", href: `https://rimonz.lovable.app/r/${params.id}` }],
   }),
   component: ReviewRoute,
 });

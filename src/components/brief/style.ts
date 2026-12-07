@@ -89,6 +89,7 @@ html:has(.bf){scroll-padding:96px 0 130px;overscroll-behavior-y:none}
 .bf-cat-img{position:relative;width:44px;height:44px;border-radius:12px;overflow:hidden;background:#fff;border:1px solid var(--line);display:grid;place-items:center}
 .bf-cat-img img{width:100%;height:100%;object-fit:cover}
 .bf-cat-img button{position:absolute;top:0;inset-inline-end:0;width:20px;height:20px;border:0;border-radius:0 0 0 8px;background:rgba(31,22,79,.75);color:#fff;font-size:13px;line-height:1;padding:0}
+.bf-imp{display:inline-block;margin-inline-start:8px;padding:1px 9px;border-radius:99px;background:#fff1c2;border:1px solid #f0c24b;color:#7a5200;font-size:12.5px;font-weight:800;vertical-align:middle;line-height:1.5}
 .bf-cheer{display:flex;align-items:flex-end;gap:10px;margin:-6px 0 18px}
 .bf-cheer img{width:84px;height:auto;flex:none;order:2;animation:bf-pop .6s cubic-bezier(.2,1.4,.4,1) both;transform-origin:50% 100%}
 .bf-cheer .bf-bubble{margin:0 0 18px;background:var(--tint);border-radius:22px 22px 6px 22px;font-size:15.5px;padding:12px 16px}

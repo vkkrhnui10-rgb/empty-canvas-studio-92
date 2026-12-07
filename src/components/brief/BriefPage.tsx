@@ -1548,7 +1548,7 @@ export default function BriefPage({ id }: { id: string }) {
                           </p>
                           <p>אין לכם עכשיו? לא נורא. אפשר לחפש בהמשך ולשלוח אליי בוואטסאפ.</p>
                         </aside>
-                        <Fq k="sites" optional>
+                        <Fq k="sites" optional important>
                           <div className="bf-group">
                             {a.sites.map((s, i) => (
                               <div className="bf-item" key={i}>
@@ -2085,9 +2085,11 @@ function Q({
   label,
   hint,
   help,
+  important,
   optional,
   children,
 }: {
+  important?: boolean;
   label: string;
   hint?: string;
   /** a short explanation that opens on tap ("what is a clearing company?") */
@@ -2107,6 +2109,7 @@ function Q({
         }
       >
         {label}
+        {important && <span className="bf-imp">חשוב</span>}
         {optional && !store?.on && <em>{typeof optional === "string" ? optional : "לא חובה"}</em>}
         {hint && <small>{hint}</small>}
       </label>
@@ -2127,8 +2130,10 @@ function Fq({
   k,
   optional,
   bare,
+  important,
   children,
 }: {
+  important?: boolean;
   k: string;
   optional?: boolean;
   /** no title row — the upload box carries the wording */
@@ -2149,7 +2154,7 @@ function Fq({
       </div>
     );
   return (
-    <Q label={F.label(k)} hint={F.hint(k)} optional={optional}>
+    <Q label={F.label(k)} hint={F.hint(k)} optional={optional} important={important}>
       {children}
     </Q>
   );
@@ -2172,7 +2177,7 @@ function CustomField({
   const st = React.useContext(StoreCtx);
   const mine = (st?.files || []).filter((f) => f.q === q.id && f.kind !== "audio");
   return (
-    <Q label={q.label} hint={q.hint} help={q.help}>
+    <Q label={q.label} hint={q.hint} help={q.help} important={q.important}>
       {q.type === "text" ? (
         <Text value={text} onChange={onChange} />
       ) : q.type === "long" ? (

@@ -809,6 +809,7 @@ export default function BriefPage({ id }: { id: string }) {
   need("about", !a.about.trim() && !a.tagline.trim(), "כמה מילים על העסק", "story");
   need("services", !a.services.some((s) => s.name.trim()), "שירותים", "services");
   need("logo", !logo, "לוגו", "look");
+  need("sites", !a.sites.some((x) => x.url.trim() || x.note.trim()), "אתרי השראה", "inspo");
   need("photos", !photos.length && !a.noPhotos && !a.photosLink.trim(), "תמונות", "photos");
   need("phone", !a.phone.trim() && !a.email.trim(), "טלפון או מייל", "contact");
 
@@ -1507,6 +1508,27 @@ export default function BriefPage({ id }: { id: string }) {
 
                     {S.k === "inspo" && (
                       <>
+                        <aside className="bf-star">
+                          <b>זה החלק הכי חשוב בשאלון</b>
+                          <p>
+                            אתרים שאהבתם, ובעיקר <u>מה אהבתם בהם</u>, עוזרים לנו לדייק את העיצוב
+                            יותר מכל דבר אחר. גם מתחום אחר, גם מחנויות וגם מחו״ל.
+                          </p>
+                          <p>
+                            אין לכם עכשיו? כדאי לחפש ולשלוח לי בוואטסאפ. אפשר לצלם מסך או להדביק
+                            קישורים, ונמשיך משם.
+                          </p>
+                          <a
+                            className="bf-star-wa"
+                            href={`https://wa.me/972527926282?text=${encodeURIComponent(
+                              `היי${owner ? " " + owner : ""}, אלה אתרי ההשראה שלי${a.business ? ` (${a.business})` : ""}:`,
+                            )}`}
+                            target="_blank"
+                            rel="noreferrer"
+                          >
+                            שליחה בוואטסאפ
+                          </a>
+                        </aside>
                         <Fq k="sites" optional>
                           <div className="bf-group">
                             {a.sites.map((s, i) => (

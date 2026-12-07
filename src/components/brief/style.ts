@@ -73,6 +73,12 @@ html:has(.bf){scroll-padding:96px 0 130px;overscroll-behavior-y:none}
 }
 @keyframes bf-pop{from{opacity:0;transform:translateY(24px) scale(.9)}to{opacity:1;transform:none}}
 @media (prefers-reduced-motion:reduce){.bf-mascot{animation:none}}
+.bf-star{margin:0 0 22px;padding:16px 16px 14px;border-radius:22px;background:#fff8e1;border:1.5px solid #f0c24b}
+.bf-star b{display:block;color:var(--ink);font-size:17px;font-weight:800;margin-bottom:4px}
+.bf-star b::before{content:"★ ";color:#e0a100}
+.bf-star p{margin:6px 0 0;font-size:15px;line-height:1.55;color:var(--text)}
+.bf-star u{text-decoration-color:#e0a100;text-underline-offset:3px;font-weight:700;color:var(--ink)}
+.bf-star-wa{display:inline-flex;align-items:center;justify-content:center;margin-top:12px;min-height:44px;padding:0 20px;border-radius:99px;background:#25a244;color:#fff;font-weight:700;text-decoration:none;font-size:15.5px}
 .bf-cheer{display:flex;align-items:flex-end;gap:10px;margin:-6px 0 18px}
 .bf-cheer img{width:84px;height:auto;flex:none;order:2;animation:bf-pop .6s cubic-bezier(.2,1.4,.4,1) both;transform-origin:50% 100%}
 .bf-cheer .bf-bubble{margin:0 0 18px;background:var(--tint);border-radius:22px 22px 6px 22px;font-size:15.5px;padding:12px 16px}

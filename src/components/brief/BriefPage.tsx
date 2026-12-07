@@ -717,6 +717,28 @@ export default function BriefPage({ id }: { id: string }) {
   const uploading = files.filter((f) => f.status === "up").length;
   const failed = files.filter((f) => f.status === "err").length;
 
+  // every step starts at the very top: after the new step is on screen (not before — the old, taller
+  // step would hold the scroll position), and with the phone keyboard closed so the view isn't shifted
+  const seenStep = React.useRef(step);
+  React.useLayoutEffect(() => {
+    if (!ready || seenStep.current === step) return;
+    seenStep.current = step;
+    (document.activeElement as HTMLElement | null)?.blur?.();
+    const top = () => {
+      document.documentElement.style.scrollBehavior = "auto";
+      window.scrollTo(0, 0);
+      document.documentElement.scrollTop = 0;
+      document.body.scrollTop = 0;
+    };
+    top();
+    const r = requestAnimationFrame(() => requestAnimationFrame(top));
+    const t = setTimeout(top, 320); // after the step's entrance animation and the keyboard closing
+    return () => {
+      cancelAnimationFrame(r);
+      clearTimeout(t);
+    };
+  }, [step, ready]);
+
   // move the screen reader to the new step's title (without opening the phone keyboard)
   React.useEffect(() => {
     if (ready) headRef.current?.focus({ preventScroll: true });

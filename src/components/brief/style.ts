@@ -5,6 +5,8 @@ export const BRIEF_CSS = `
   min-height:100vh;background:var(--bg);color:var(--text);
   font-family:'Polin',system-ui,sans-serif;font-size:16px;line-height:1.6;-webkit-font-smoothing:antialiased}
 .bf *{box-sizing:border-box}
+.bf button,.bf label,.bf summary{touch-action:manipulation}
+html:has(.bf){scroll-padding:96px 0 130px;overscroll-behavior-y:none}
 .bf button{font:inherit;cursor:pointer}
 :where(.bf) button{color:inherit}
 .bf :focus-visible{outline:2px solid var(--ink);outline-offset:2px}

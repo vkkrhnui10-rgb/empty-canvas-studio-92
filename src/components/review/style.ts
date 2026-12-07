@@ -4,7 +4,7 @@ export const REVIEW_CSS = `
 .rv{--ink:#1f164f;--text:#3f3f46;--mut:#74737f;--soft:#9b9aa6;--line:#e8e6ee;--tint:#f6f5f9;--tint2:#eeecf3;
   --stage:#ebe9f2;--accent:#5b4bdb;--red:#e5484d;--green:#2e9d5a;
   position:fixed;inset:0;display:flex;flex-direction:column;background:var(--stage);color:var(--text);
-  font-family:'Heebo','Assistant',system-ui,sans-serif;font-size:15px;line-height:1.5;-webkit-font-smoothing:antialiased;overflow:hidden}
+  font-family:'Polin',system-ui,sans-serif;font-size:15px;line-height:1.5;-webkit-font-smoothing:antialiased;overflow:hidden}
 .rv *{box-sizing:border-box}
 :where(.rv) button{font:inherit;cursor:pointer;color:inherit;border:0;background:none;padding:0}
 .rv :focus-visible{outline:2px solid var(--accent);outline-offset:2px}
@@ -162,6 +162,6 @@ button.rv-mark{cursor:pointer}
 .rv-toast{position:fixed;top:70px;left:50%;transform:translateX(-50%);z-index:50;background:var(--ink);color:#fff;padding:10px 18px;border-radius:99px;font-size:14px;font-weight:600;
   box-shadow:0 10px 30px rgba(20,14,50,.3);animation:rv-fade .25s ease-out;max-width:calc(100% - 24px);white-space:nowrap}
 .rv-toast.bad{background:#b42318}
-.rv-full{position:fixed;inset:0;display:grid;place-items:center;background:#fff;font-family:'Heebo',system-ui,sans-serif;color:#1f164f;text-align:center;padding:24px}
+.rv-full{position:fixed;inset:0;display:grid;place-items:center;background:#fff;font-family:'Polin',system-ui,sans-serif;color:#1f164f;text-align:center;padding:24px}
 @media (prefers-reduced-motion:reduce){.rv *{animation:none!important;transition:none!important}}
 `;

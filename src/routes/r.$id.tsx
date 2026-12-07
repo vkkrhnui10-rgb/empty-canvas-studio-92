@@ -14,12 +14,6 @@ export const Route = createFileRoute("/r/$id")({
       { property: "og:title", content: "משוב על האתר שלכם" },
       { property: "og:description", content: "עוברים על האתר, לוחצים על מה שרוצים לשנות וכותבים." },
     ],
-    links: [
-      {
-        rel: "stylesheet",
-        href: "https://fonts.googleapis.com/css2?family=Heebo:wght@400;500;600;700;800&display=swap",
-      },
-    ],
   }),
   component: ReviewRoute,
 });

@@ -14,12 +14,6 @@ export const Route = createFileRoute("/b/$id")({
       { property: "og:title", content: "שאלון אפיון לאתר" },
       { property: "og:description", content: "כמה שאלות קצרות, בערך 5 דקות." },
     ],
-    links: [
-      {
-        rel: "stylesheet",
-        href: "https://fonts.googleapis.com/css2?family=Heebo:wght@400;500;600;700;800&display=swap",
-      },
-    ],
   }),
   component: BriefRoute,
 });

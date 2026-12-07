@@ -1,6 +1,48 @@
 @import "tailwindcss" source(none);
 @source "../src";
 @import "tw-animate-css";
+@font-face {
+  font-family: "Polin";
+  src: url("/fonts/Polin-Light.otf") format("opentype");
+  font-weight: 300;
+  font-style: normal;
+  font-display: swap;
+}
+@font-face {
+  font-family: "Polin";
+  src: url("/fonts/Polin-Regular.otf") format("opentype");
+  font-weight: 400;
+  font-style: normal;
+  font-display: swap;
+}
+@font-face {
+  font-family: "Polin";
+  src: url("/fonts/Polin-Medium.otf") format("opentype");
+  font-weight: 500;
+  font-style: normal;
+  font-display: swap;
+}
+@font-face {
+  font-family: "Polin";
+  src: url("/fonts/Polin-Semibold.otf") format("opentype");
+  font-weight: 600;
+  font-style: normal;
+  font-display: swap;
+}
+@font-face {
+  font-family: "Polin";
+  src: url("/fonts/Polin-Bold.otf") format("opentype");
+  font-weight: 700;
+  font-style: normal;
+  font-display: swap;
+}
+@font-face {
+  font-family: "Polin";
+  src: url("/fonts/Polin-Extrabold.otf") format("opentype");
+  font-weight: 800;
+  font-style: normal;
+  font-display: swap;
+}
 
 @custom-variant dark (&:is(.dark *));
 
@@ -145,7 +187,7 @@
 
 /* =====================================================================
  * FOCUS design system — clean light SaaS (Grow-inspired):
- * white surfaces, deep-navy chrome, indigo accent, Assistant font.
+ * white surfaces, deep-navy chrome, indigo accent, Polin font.
  * Focus screen + floating panel use the dark navy scope (.focus-dark).
  * ===================================================================== */
 :root {
@@ -221,13 +263,13 @@ html,
 body {
   background: var(--focus-background);
   color: var(--focus-foreground);
-  font-family: "Assistant", system-ui, sans-serif;
+  font-family: "Polin", system-ui, sans-serif;
   -webkit-font-smoothing: antialiased;
 }
 
 .focus-app {
   min-height: 100dvh;
-  font-family: "Assistant", system-ui, sans-serif;
+  font-family: "Polin", system-ui, sans-serif;
   font-size: 15px;
   color: var(--focus-foreground);
   background: var(--focus-background);
@@ -283,7 +325,7 @@ body {
   background: var(--focus-card) !important;
   color: var(--focus-foreground) !important;
   border-color: var(--focus-border) !important;
-  font-family: "Assistant", system-ui, sans-serif;
+  font-family: "Polin", system-ui, sans-serif;
 }
 .focus-command [cmdk-group-heading] {
   color: var(--focus-muted);
@@ -308,7 +350,7 @@ body {
   color: #fff !important;
   border: 0 !important;
   border-radius: 10px !important;
-  font-family: "Assistant", system-ui, sans-serif !important;
+  font-family: "Polin", system-ui, sans-serif !important;
   font-size: 14px !important;
 }
 .focus-toast-action {
@@ -378,7 +420,7 @@ body {
   height: 100vh;
   border: 0;
   overflow: hidden;
-  font-family: "Assistant", system-ui, sans-serif;
+  font-family: "Polin", system-ui, sans-serif;
   color: #fff;
 }
 

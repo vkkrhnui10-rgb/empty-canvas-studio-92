@@ -3,7 +3,7 @@ export const BRIEF_CSS = `
 .bf{--bg:#fff;--ink:#1f164f;--text:#3f3f46;--mut:#74737f;--soft:#9b9aa6;--line:#e8e6ee;--tint:#f6f5f9;--tint2:#eeecf3;
   --green:#78b45a;--bad:#c4321c;--r-card:28px;
   min-height:100vh;background:var(--bg);color:var(--text);
-  font-family:'Heebo','Assistant',system-ui,sans-serif;font-size:16px;line-height:1.6;-webkit-font-smoothing:antialiased}
+  font-family:'Polin',system-ui,sans-serif;font-size:16px;line-height:1.6;-webkit-font-smoothing:antialiased}
 .bf *{box-sizing:border-box}
 .bf button{font:inherit;cursor:pointer}
 :where(.bf) button{color:inherit}

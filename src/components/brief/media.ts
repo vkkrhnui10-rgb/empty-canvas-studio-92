@@ -84,7 +84,7 @@ export async function readLogo(file: Blob): Promise<{ thumb: string; palette: st
   }
 }
 
-export type Kind = "logo" | "image" | "review";
+export type Kind = "logo" | "image" | "review" | "doc" | "audio";
 
 export function uploadFile(
   id: string,

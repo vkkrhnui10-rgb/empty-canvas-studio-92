@@ -100,6 +100,20 @@ export const BRIEF_CSS = `
 .bf-mic.on{background:#e5484d;color:#fff;animation:bf-pulse 1.4s infinite}
 @keyframes bf-pulse{0%{box-shadow:0 0 0 0 rgba(229,72,77,.45)}70%{box-shadow:0 0 0 10px rgba(229,72,77,0)}100%{box-shadow:0 0 0 0 rgba(229,72,77,0)}}
 .bf-mic-tip{display:block;font-size:13px;color:#c4321c;margin-top:6px}
+.bf-help{margin:-2px 0 10px;font-size:14px}
+.bf-help summary{display:inline-flex;align-items:center;gap:6px;cursor:pointer;color:var(--ink);font-weight:600;list-style:none;padding:4px 0}
+.bf-help summary::-webkit-details-marker{display:none}
+.bf-help summary::before{content:"?";display:inline-grid;place-items:center;width:20px;height:20px;border-radius:50%;background:var(--tint);color:var(--ink);font-size:12px;font-weight:700}
+.bf-help p{margin:6px 0 0;padding:12px 14px;border-radius:14px;background:var(--tint);line-height:1.65;color:var(--ink)}
+.bf-docs{list-style:none;margin:10px 0 0;padding:0;display:flex;flex-direction:column;gap:8px}
+.bf-docs li{display:flex;align-items:center;gap:10px;padding:8px 10px 8px 12px;border:1px solid var(--line);border-radius:14px;background:#fff;font-size:14px}
+.bf-docs li.err{border-color:#e5484d}
+.bf-doc-n{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.bf-doc-s{font-size:12.5px;color:var(--mut,#6b6b6b)}
+.bf-docs .bf-x{position:static;flex:none}
+.bf-docs audio{flex:1;min-width:0;height:34px}
+.bf-rec-list{margin-top:8px}
+.bf-skip{border:0;background:transparent;color:var(--mut,#6b6b6b);padding:14px 12px;font-size:15px;text-decoration:underline;text-underline-offset:3px}
 .bf-two{display:grid;grid-template-columns:1fr;gap:0 14px}
 @media (min-width:560px){.bf-two{grid-template-columns:1fr 1fr}}
 

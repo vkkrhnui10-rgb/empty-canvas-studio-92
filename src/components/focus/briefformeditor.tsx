@@ -23,6 +23,7 @@ import {
   cleanForm,
   CUSTOM_TYPES,
   DEFAULT_INTRO,
+  DEFAULT_STORE_INTRO,
   FIELD_DEFS,
   isCustomized,
   resolveForm,
@@ -35,14 +36,43 @@ import {
 } from "./briefform";
 import { actions, useDB } from "./store";
 import { useNav } from "./nav";
-import { Btn, Card, Input, PageHeader, Select } from "./ui";
+import { Btn, Card, Input, PageHeader, Segmented, Select } from "./ui";
+import { STORE_FORM, STORE_STEP_ORDER } from "./storeform";
 
 const qid = () => `q${Math.random().toString(36).slice(2, 9)}`;
 
+/** one editor for both questionnaires: the website one and the online-store one */
 export function BriefFormEditor() {
+  const [kind, setKind] = React.useState<"site" | "store">("site");
+  return (
+    <FormEditor
+      key={kind}
+      kind={kind}
+      switcher={
+        <Segmented
+          value={kind}
+          onChange={setKind}
+          options={[
+            { value: "site", label: "שאלון אתר" },
+            { value: "store", label: "שאלון חנות" },
+          ]}
+        />
+      }
+    />
+  );
+}
+
+function FormEditor({ kind, switcher }: { kind: "site" | "store"; switcher: React.ReactNode }) {
   const db = useDB();
   const nav = useNav();
-  const [form, setForm] = React.useState<BriefForm>(() => cleanForm(db.briefForm));
+  const store = kind === "store";
+  const base = store ? STORE_FORM : undefined;
+  const [form, setForm] = React.useState<BriefForm>(() =>
+    cleanForm(store ? (db.briefFormStore ?? STORE_FORM) : db.briefForm),
+  );
+  const defs = store
+    ? STORE_STEP_ORDER.map((k) => STEP_DEFS.find((d) => d.k === k)!).filter(Boolean)
+    : STEP_DEFS.filter((d) => !d.only);
   const [open, setOpen] = React.useState<StepKey | null>("biz");
   const [showPreview, setShowPreview] = React.useState(false);
   const frame = React.useRef<HTMLIFrameElement>(null);
@@ -55,7 +85,13 @@ export function BriefFormEditor() {
       first.current = false;
       return;
     }
-    const t = setTimeout(() => actions.setBriefForm(cleanForm(form)), 600);
+    const t = setTimeout(
+      () =>
+        store
+          ? actions.setBriefFormStore(isCustomized(form, STORE_FORM) ? cleanForm(form) : undefined)
+          : actions.setBriefForm(cleanForm(form)),
+      600,
+    );
     return () => clearTimeout(t);
   }, [form]);
 
@@ -116,7 +152,7 @@ export function BriefFormEditor() {
 
   const reset = () => {
     if (!confirmReset()) return;
-    setForm({});
+    setForm(store ? cleanForm(STORE_FORM) : {});
   };
 
   return (
@@ -127,8 +163,9 @@ export function BriefFormEditor() {
       >
         <ArrowRight className="size-4" /> כל האפיונים
       </button>
+      <div className="mb-3">{switcher}</div>
       <PageHeader
-        title="עריכת השאלון"
+        title={store ? "עריכת שאלון החנות" : "עריכת השאלון"}
         subtitle="מה שתשנה כאן יופיע מיד בכל הקישורים, גם באלה שכבר נשלחו"
         actions={
           <div className="flex gap-2">
@@ -140,7 +177,7 @@ export function BriefFormEditor() {
             >
               {showPreview ? "הסתר תצוגה" : "תצוגה מקדימה"}
             </Btn>
-            {isCustomized(form) && (
+            {isCustomized(form, base) && (
               <Btn variant="ghost" icon={RotateCcw} onClick={reset}>
                 חזרה לשאלון המקורי
               </Btn>
@@ -159,12 +196,12 @@ export function BriefFormEditor() {
             <textarea
               className="min-h-16 w-full resize-y rounded-lg border border-[color:var(--focus-border)] bg-[var(--focus-card)] px-3 py-2 text-[15px]"
               value={form.intro ?? ""}
-              placeholder={DEFAULT_INTRO}
+              placeholder={store ? DEFAULT_STORE_INTRO : DEFAULT_INTRO}
               onChange={(e) => setForm((f) => ({ ...f, intro: e.target.value }))}
             />
           </Card>
 
-          {STEP_DEFS.map((s, i) => {
+          {defs.map((s, i) => {
             const st = form.steps?.[s.k] || {};
             const on = !st.off;
             const isOpen = open === s.k;

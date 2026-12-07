@@ -256,6 +256,8 @@ function migrate(raw: any): DB {
     fonts: Array.isArray(raw.fonts) ? raw.fonts : [],
     fontFavs: Array.isArray(raw.fontFavs) ? raw.fontFavs : [],
     briefForm: raw.briefForm && typeof raw.briefForm === "object" ? raw.briefForm : undefined,
+    briefFormStore:
+      raw.briefFormStore && typeof raw.briefFormStore === "object" ? raw.briefFormStore : undefined,
     growLog: raw.growLog || [],
     soContacts: Array.isArray(raw.soContacts) ? raw.soContacts : [],
   };
@@ -1469,6 +1471,7 @@ export const actions = {
     business?: string;
     leadId?: string;
     projectId?: string;
+    kind?: "site" | "store";
   }): Brief {
     const b: Brief = {
       id: briefId(),
@@ -1478,6 +1481,7 @@ export const actions = {
       projectId: p.projectId || undefined,
       created: Date.now(),
       status: "sent",
+      ...(p.kind === "store" ? { kind: "store" as const } : {}),
     };
     update((d) => {
       d.briefs.unshift(b);
@@ -1493,6 +1497,12 @@ export const actions = {
   setBriefForm(f: BriefForm | undefined) {
     update((d) => {
       d.briefForm = f && Object.keys(f).length ? f : undefined;
+    });
+  },
+  /** the online-store questionnaire's shape (undefined = the built-in one) */
+  setBriefFormStore(f: BriefForm | undefined) {
+    update((d) => {
+      d.briefFormStore = f && Object.keys(f).length ? f : undefined;
     });
   },
   patchBrief(id: string, patch: Partial<Brief>) {
@@ -1694,9 +1704,14 @@ export const actions = {
             ? ("logo" as const)
             : f.kind === "review"
               ? ("review" as const)
-              : ("image" as const),
+              : f.kind === "doc"
+                ? ("doc" as const)
+                : f.kind === "audio"
+                  ? ("audio" as const)
+                  : ("image" as const),
         size: Number(f.size) || 0,
         type: String(f.type ?? ""),
+        q: typeof f.q === "string" ? f.q.slice(0, 60) : undefined,
       }));
     update((d) => {
       const b = d.briefs.find((x) => x.id === id);

@@ -290,9 +290,11 @@ export interface BriefSite {
 export interface BriefFile {
   path: string;
   name: string;
-  kind: "logo" | "image" | "review";
+  kind: "logo" | "image" | "review" | "doc" | "audio";
   size: number;
   type: string;
+  /** the question it answers (store questionnaire) */
+  q?: string;
 }
 export interface BriefAnswers {
   contactName: string;
@@ -351,6 +353,8 @@ export interface Brief {
   leadId?: string;
   projectId?: string;
   created: number;
+  /** which questionnaire: a website (default) or an online store */
+  kind?: "site" | "store";
   status: "sent" | "done";
   submittedAt?: number;
   /** when I opened the filled brief (unseen ones show in the morning brief) */
@@ -481,6 +485,8 @@ export interface DB {
   fontFavs: string[];
   /** my edits to the questionnaire (hidden questions, wording, added questions) */
   briefForm?: BriefForm;
+  /** my edits to the online-store questionnaire (empty = the built-in one) */
+  briefFormStore?: BriefForm;
   growLog: GrowEntry[];
   soContacts: SOContact[];
   plan: { date: string; ids: string[]; closed: boolean };

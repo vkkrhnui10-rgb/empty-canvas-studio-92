@@ -32,7 +32,19 @@ import {
 import { WEBHOOK_BASE, useCloud } from "./cloud";
 import { actions, getState, useDB } from "./store";
 import type { Brief, BriefAnswers, BriefFile } from "./types";
-import { Badge, Btn, Card, EmptyState, Field, Input, Modal, PageHeader, Select } from "./ui";
+import {
+  Badge,
+  Btn,
+  Card,
+  EmptyState,
+  Field,
+  Input,
+  Modal,
+  PageHeader,
+  Segmented,
+  Select,
+} from "./ui";
+import { STORE_STEP_TITLES } from "./storeform";
 import { useNav } from "./nav";
 import { download, timeAgo, waLink } from "./utils";
 import { C, LEAD_OPEN } from "./constants";
@@ -55,8 +67,11 @@ export function briefLink(id: string) {
 }
 const firstName = (s: string) => s.trim().split(/\s+/)[0] || "";
 export const briefMessage = (b: Brief) =>
-  `היי${firstName(b.client) ? ` ${firstName(b.client)}` : ""}, כדי שנתחיל לבנות את האתר הכנתי שאלון קצר (בערך 5 דקות).\n` +
-  `לא צריך לנסח מושלם — רק לספר על העסק, ולהעלות לוגו ותמונות אם יש.\n${briefLink(b.id)}`;
+  b.kind === "store"
+    ? `היי${firstName(b.client) ? ` ${firstName(b.client)}` : ""}, כדי שנתחיל לבנות את החנות הכנתי שאלון קצר.\n` +
+      `אפשר לדלג על כל שאלה, ואפשר גם להקליט במקום להקליד. המוצרים והתמונות אפשר להעלות גם אחר כך.\n${briefLink(b.id)}`
+    : `היי${firstName(b.client) ? ` ${firstName(b.client)}` : ""}, כדי שנתחיל לבנות את האתר הכנתי שאלון קצר (בערך 5 דקות).\n` +
+      `לא צריך לנסח מושלם — רק לספר על העסק, ולהעלות לוגו ותמונות אם יש.\n${briefLink(b.id)}`;
 
 const copy = async (txt: string, ok = "הועתק") => {
   try {
@@ -143,7 +158,7 @@ async function downloadZip(b: Brief) {
           name:
             f.kind === "logo"
               ? `logo/${clean}`
-              : `${f.kind === "review" ? "reviews" : "images"}/${String(++n).padStart(2, "0")}-${clean}`,
+              : `${f.kind === "review" ? "reviews" : f.kind === "doc" ? "docs" : f.kind === "audio" ? "audio" : "images"}/${String(++n).padStart(2, "0")}-${clean}`,
           data,
         });
         toast.loading(`מוריד קבצים… ${out.length - 1}/${files.length}`, { id });
@@ -249,7 +264,10 @@ function BriefCard({ b, onOpen }: { b: Brief; onOpen: () => void }) {
     <Card hi={fresh} onClick={onOpen} className="flex flex-col gap-3 p-4">
       <div className="flex items-start justify-between gap-2">
         <div className="min-w-0">
-          <div className="truncate text-[16px] font-bold">{nameOf(b)}</div>
+          <div className="flex items-center gap-1.5">
+            <span className="truncate text-[16px] font-bold">{nameOf(b)}</span>
+            {b.kind === "store" && <Badge color={C.violet}>חנות</Badge>}
+          </div>
           {b.client && b.client !== nameOf(b) && (
             <div className="truncate text-[13px] text-[color:var(--focus-muted)]">{b.client}</div>
           )}
@@ -297,7 +315,7 @@ function BriefCard({ b, onOpen }: { b: Brief; onOpen: () => void }) {
         >
           <div
             className="h-full rounded-full bg-[var(--focus-primary)]"
-            style={{ width: `${Math.round(briefProgress(b.answers) * 100)}%` }}
+            style={{ width: `${Math.round(briefProgress(b.answers, b.kind) * 100)}%` }}
           />
         </div>
       )}
@@ -322,10 +340,12 @@ export function NewBriefModal({
   const [business, setBusiness] = React.useState("");
   const [link, setLink] = React.useState(""); // "lead:<id>" | "project:<id>" | ""
   const [made, setMade] = React.useState<Brief | null>(null);
+  const [kind, setKind] = React.useState<"site" | "store">("site");
 
   React.useEffect(() => {
     if (!open) return;
     setMade(null);
+    setKind("site");
     const l = leadId ? db.leads.find((x) => x.id === leadId) : undefined;
     const p = projectId ? db.projects.find((x) => x.id === projectId) : undefined;
     setClient(l?.name || p?.client || "");
@@ -350,15 +370,15 @@ export function NewBriefModal({
 
   const pick = (v: string) => {
     setLink(v);
-    const [kind, id] = v.split(":");
-    if (kind === "lead") {
+    const [target, id] = v.split(":");
+    if (target === "lead") {
       const l = db.leads.find((x) => x.id === id);
       if (l) {
         if (!client) setClient(l.name);
         if (!business) setBusiness(l.business);
       }
     }
-    if (kind === "project") {
+    if (target === "project") {
       const p = db.projects.find((x) => x.id === id);
       if (p) {
         if (!client) setClient(p.client);
@@ -368,12 +388,13 @@ export function NewBriefModal({
   };
 
   const create = () => {
-    const [kind, id] = link.split(":");
+    const [target, id] = link.split(":");
     const b = actions.createBrief({
       client,
       business,
-      leadId: kind === "lead" ? id : undefined,
-      projectId: kind === "project" ? id : undefined,
+      leadId: target === "lead" ? id : undefined,
+      projectId: target === "project" ? id : undefined,
+      kind,
     });
     setMade(b);
   };
@@ -389,6 +410,16 @@ export function NewBriefModal({
     <Modal open={open} onClose={onClose} title={made ? "הקישור מוכן" : "אפיון חדש"}>
       {!made ? (
         <div className="space-y-4">
+          <Field label="איזה שאלון?">
+            <Segmented
+              value={kind}
+              onChange={setKind}
+              options={[
+                { value: "site", label: "אתר" },
+                { value: "store", label: "חנות אונליין" },
+              ]}
+            />
+          </Field>
           <Field label="שייך ל־">
             <Select value={link} onChange={pick} options={options} labels={labels} />
           </Field>
@@ -485,6 +516,7 @@ function BriefDetail({ b }: { b: Brief }) {
   const imgs = b.files?.filter((f) => f.kind === "image") || [];
   const shots = b.files?.filter((f) => f.kind === "review") || [];
   const reviews = a.testimonials.filter((t) => t.text.trim());
+  const store = b.kind === "store";
 
   React.useEffect(() => {
     if (done && !b.seenAt) actions.patchBrief(b.id, { seenAt: Date.now() });
@@ -547,7 +579,7 @@ function BriefDetail({ b }: { b: Brief }) {
             <ShareBox b={b} phone={phone} />
           </Card>
           <Card className="space-y-2 p-5 text-sm">
-            <ClientProgress id={b.id} />
+            <ClientProgress id={b.id} kind={b.kind} />
             <p className="text-[color:var(--focus-muted)]">
               כשהלקוח ישלח את השאלון תקבל התראה, והתשובות יופיעו כאן.
             </p>
@@ -559,214 +591,232 @@ function BriefDetail({ b }: { b: Brief }) {
       ) : (
         <div className="grid items-start gap-4 lg:grid-cols-[minmax(0,1fr)_380px]">
           <div className="space-y-4">
-            <Section title="העסק">
-              <Row l="תחום" v={a.industry} />
-              <Row l="במשפט אחד" v={a.tagline} />
-              <Row l="קהל יעד" v={a.audience} />
-              <Row l="אזור שירות" v={a.area} />
-              <Row l="איש קשר" v={a.contactName || b.client} />
-            </Section>
-            <Section title="האתר">
-              {a.mainAction && (
-                <p className="mb-2">
-                  <span className="text-[color:var(--focus-muted)]">הפעולה העיקרית: </span>
-                  <b>{a.mainAction}</b>
-                </p>
-              )}
-              <Tags l="עמודים" v={a.pages} />
-              <Tags l="פיצ'רים" v={a.features} />
-              <Row l="מטרות" v={a.goals.join(" • ")} />
-              <Row l="אתר קיים" v={a.currentSite} ltr />
-              <Row l="מה לא עובד" v={a.currentNote} />
-              <Row l="לוח זמנים" v={a.deadline} />
-            </Section>
-            {(a.about.trim() || a.unique.trim() || a.highlights.length > 0 || a.stats.trim()) && (
-              <Section title="אודות">
-                {a.about.trim() && <p className="whitespace-pre-line">{a.about.trim()}</p>}
-                <div className={a.about.trim() ? "mt-3" : ""}>
-                  <Row l="שנים בתחום" v={a.years} />
-                  <Row l="חוזקות" v={a.highlights.join(" • ")} />
-                  <Row l="מייחד אותם" v={a.unique} />
-                  <Row l="מספרים" v={a.stats} />
-                </div>
-              </Section>
-            )}
-            {a.services.some((s) => s.name.trim() || s.desc.trim()) && (
-              <Section title="שירותים">
-                <ul className="space-y-2">
-                  {a.services
-                    .filter((s) => s.name.trim() || s.desc.trim())
-                    .map((s, i) => (
-                      <li key={i}>
-                        <b>{s.name || "ללא שם"}</b>
-                        {s.price?.trim() && (
-                          <span className="ms-1.5 rounded-full bg-[var(--focus-bg2)] px-2 py-0.5 text-xs font-semibold">
-                            {s.price}
-                          </span>
-                        )}
-                        {s.desc && (
-                          <span className="text-[color:var(--focus-muted)]"> — {s.desc}</span>
-                        )}
-                      </li>
-                    ))}
-                </ul>
-              </Section>
-            )}
-            {a.faq.some((f) => f.q.trim()) && (
-              <Section title="שאלות נפוצות">
-                <ul className="space-y-2">
-                  {a.faq
-                    .filter((f) => f.q.trim())
-                    .map((f, i) => (
-                      <li key={i}>
-                        <b>{f.q}</b>
-                        {f.a.trim() && (
-                          <p className="whitespace-pre-line text-[color:var(--focus-muted)]">
-                            {f.a}
-                          </p>
-                        )}
-                      </li>
-                    ))}
-                </ul>
-              </Section>
-            )}
-            {(a.sites.some((s) => s.url.trim()) || a.avoid.trim() || a.competitors.trim()) && (
-              <Section title="השראה">
-                <ul className="space-y-1.5">
-                  {a.sites
-                    .filter((s) => s.url.trim())
-                    .map((s, i) => (
-                      <li key={i}>
+            {store ? (
+              <StoreSections a={a} b={b} urls={urls} err={err} />
+            ) : (
+              <>
+                <Section title="העסק">
+                  <Row l="תחום" v={a.industry} />
+                  <Row l="במשפט אחד" v={a.tagline} />
+                  <Row l="קהל יעד" v={a.audience} />
+                  <Row l="אזור שירות" v={a.area} />
+                  <Row l="איש קשר" v={a.contactName || b.client} />
+                </Section>
+                <Section title="האתר">
+                  {a.mainAction && (
+                    <p className="mb-2">
+                      <span className="text-[color:var(--focus-muted)]">הפעולה העיקרית: </span>
+                      <b>{a.mainAction}</b>
+                    </p>
+                  )}
+                  <Tags l="עמודים" v={a.pages} />
+                  <Tags l="פיצ'רים" v={a.features} />
+                  <Row l="מטרות" v={a.goals.join(" • ")} />
+                  <Row l="אתר קיים" v={a.currentSite} ltr />
+                  <Row l="מה לא עובד" v={a.currentNote} />
+                  <Row l="לוח זמנים" v={a.deadline} />
+                </Section>
+                {(a.about.trim() ||
+                  a.unique.trim() ||
+                  a.highlights.length > 0 ||
+                  a.stats.trim()) && (
+                  <Section title="אודות">
+                    {a.about.trim() && <p className="whitespace-pre-line">{a.about.trim()}</p>}
+                    <div className={a.about.trim() ? "mt-3" : ""}>
+                      <Row l="שנים בתחום" v={a.years} />
+                      <Row l="חוזקות" v={a.highlights.join(" • ")} />
+                      <Row l="מייחד אותם" v={a.unique} />
+                      <Row l="מספרים" v={a.stats} />
+                    </div>
+                  </Section>
+                )}
+                {a.services.some((s) => s.name.trim() || s.desc.trim()) && (
+                  <Section title="שירותים">
+                    <ul className="space-y-2">
+                      {a.services
+                        .filter((s) => s.name.trim() || s.desc.trim())
+                        .map((s, i) => (
+                          <li key={i}>
+                            <b>{s.name || "ללא שם"}</b>
+                            {s.price?.trim() && (
+                              <span className="ms-1.5 rounded-full bg-[var(--focus-bg2)] px-2 py-0.5 text-xs font-semibold">
+                                {s.price}
+                              </span>
+                            )}
+                            {s.desc && (
+                              <span className="text-[color:var(--focus-muted)]"> — {s.desc}</span>
+                            )}
+                          </li>
+                        ))}
+                    </ul>
+                  </Section>
+                )}
+                {a.faq.some((f) => f.q.trim()) && (
+                  <Section title="שאלות נפוצות">
+                    <ul className="space-y-2">
+                      {a.faq
+                        .filter((f) => f.q.trim())
+                        .map((f, i) => (
+                          <li key={i}>
+                            <b>{f.q}</b>
+                            {f.a.trim() && (
+                              <p className="whitespace-pre-line text-[color:var(--focus-muted)]">
+                                {f.a}
+                              </p>
+                            )}
+                          </li>
+                        ))}
+                    </ul>
+                  </Section>
+                )}
+                {(a.sites.some((s) => s.url.trim()) || a.avoid.trim() || a.competitors.trim()) && (
+                  <Section title="השראה">
+                    <ul className="space-y-1.5">
+                      {a.sites
+                        .filter((s) => s.url.trim())
+                        .map((s, i) => (
+                          <li key={i}>
+                            <a
+                              href={/^https?:/i.test(s.url) ? s.url : `https://${s.url}`}
+                              target="_blank"
+                              rel="noreferrer"
+                              dir="ltr"
+                              className="font-medium text-[color:var(--focus-primary)] underline underline-offset-2"
+                            >
+                              {s.url}
+                            </a>
+                            {s.note && (
+                              <span className="text-[color:var(--focus-muted)]"> — {s.note}</span>
+                            )}
+                          </li>
+                        ))}
+                    </ul>
+                    <Row l="מתחרים" v={a.competitors} />
+                    <Row l="לא רוצים" v={a.avoid} />
+                  </Section>
+                )}
+                <Section title={`תמונות${imgs.length ? ` (${imgs.length})` : ""}`}>
+                  {imgs.length ? (
+                    <div className="grid grid-cols-3 gap-2 sm:grid-cols-4">
+                      {imgs.map((f) => (
                         <a
-                          href={/^https?:/i.test(s.url) ? s.url : `https://${s.url}`}
+                          key={f.path}
+                          href={urls[f.path]}
                           target="_blank"
                           rel="noreferrer"
-                          dir="ltr"
-                          className="font-medium text-[color:var(--focus-primary)] underline underline-offset-2"
+                          className="aspect-square overflow-hidden rounded-lg bg-[var(--focus-bg2)]"
                         >
-                          {s.url}
+                          {urls[f.path] && (
+                            <img
+                              src={urls[f.path]}
+                              alt={f.name}
+                              loading="lazy"
+                              className="size-full object-cover"
+                            />
+                          )}
                         </a>
-                        {s.note && (
-                          <span className="text-[color:var(--focus-muted)]"> — {s.note}</span>
-                        )}
-                      </li>
-                    ))}
-                </ul>
-                <Row l="מתחרים" v={a.competitors} />
-                <Row l="לא רוצים" v={a.avoid} />
-              </Section>
-            )}
-            <Section title={`תמונות${imgs.length ? ` (${imgs.length})` : ""}`}>
-              {imgs.length ? (
-                <div className="grid grid-cols-3 gap-2 sm:grid-cols-4">
-                  {imgs.map((f) => (
-                    <a
-                      key={f.path}
-                      href={urls[f.path]}
-                      target="_blank"
-                      rel="noreferrer"
-                      className="aspect-square overflow-hidden rounded-lg bg-[var(--focus-bg2)]"
-                    >
-                      {urls[f.path] && (
-                        <img
-                          src={urls[f.path]}
-                          alt={f.name}
-                          loading="lazy"
-                          className="size-full object-cover"
-                        />
-                      )}
-                    </a>
-                  ))}
-                </div>
-              ) : (
-                <p className="text-[color:var(--focus-muted)]">
-                  {a.noPhotos ? "אין תמונות — ביקשו שנשתמש בתמונות מקצועיות" : "לא הועלו תמונות"}
-                </p>
-              )}
-              {err && <p className="mt-2 text-xs text-[color:var(--focus-destructive)]">{err}</p>}
-              <Row l="קישור לתמונות" v={a.photosLink} link />
-            </Section>
-            {(reviews.length > 0 || shots.length > 0 || a.reviewsLink.trim()) && (
-              <Section title={`המלצות לקוחות (${reviews.length + shots.length})`}>
-                {reviews.length > 0 && (
-                  <ul className="space-y-3">
-                    {reviews.map((t, i) => (
-                      <li key={i} className="border-s-2 border-[color:var(--focus-border)] ps-3">
-                        <p className="whitespace-pre-line">{t.text}</p>
-                        {t.name.trim() && (
-                          <p className="mt-0.5 text-[13px] text-[color:var(--focus-muted)]">
-                            {t.name}
-                          </p>
-                        )}
-                      </li>
-                    ))}
-                  </ul>
-                )}
-                {shots.length > 0 && (
-                  <div
-                    className={cn(
-                      "grid grid-cols-3 gap-2 sm:grid-cols-4",
-                      reviews.length > 0 && "mt-4",
-                    )}
-                  >
-                    {shots.map((f) => (
-                      <a
-                        key={f.path}
-                        href={urls[f.path]}
-                        target="_blank"
-                        rel="noreferrer"
-                        className="aspect-[3/4] overflow-hidden rounded-lg bg-[var(--focus-bg2)]"
-                      >
-                        {urls[f.path] && (
-                          <img
-                            src={urls[f.path]}
-                            alt={f.name}
-                            loading="lazy"
-                            className="size-full object-cover"
-                          />
-                        )}
-                      </a>
-                    ))}
-                  </div>
-                )}
-                <Row l="ביקורות" v={a.reviewsLink} link />
-              </Section>
-            )}
-            <Section title="פרטי קשר לאתר">
-              <Row l="טלפון" v={a.phone} ltr />
-              <Row
-                l="וואטסאפ"
-                v={a.whatsappSame && !a.whatsapp.trim() ? a.phone && "כמו הטלפון" : a.whatsapp}
-                ltr={!a.whatsappSame}
-              />
-              <Row l="מייל" v={a.email} ltr />
-              <Row l="כתובת" v={a.address} />
-              <Row l="שעות" v={a.hours} />
-              <Row l="רשתות" v={a.social} />
-              <Row
-                l="דומיין"
-                v={a.domain || (a.domainMode === "need" ? "אין עדיין — צריך עזרה" : "")}
-                ltr={!!a.domain}
-              />
-            </Section>
-            {a.custom.some((c) => (Array.isArray(c.value) ? c.value.length : c.value.trim())) && (
-              <Section title="שאלות נוספות">
-                {a.custom
-                  .filter((c) => (Array.isArray(c.value) ? c.value.length : c.value.trim()))
-                  .map((c) => (
-                    <div key={c.id} className="py-1">
-                      <p className="text-[13px] text-[color:var(--focus-muted)]">{c.label}</p>
-                      <p className="whitespace-pre-line">
-                        {Array.isArray(c.value) ? c.value.join(" • ") : c.value}
-                      </p>
+                      ))}
                     </div>
-                  ))}
-              </Section>
-            )}
-            {a.notes.trim() && (
-              <Section title="הערות">
-                <p className="whitespace-pre-line">{a.notes}</p>
-              </Section>
+                  ) : (
+                    <p className="text-[color:var(--focus-muted)]">
+                      {a.noPhotos
+                        ? "אין תמונות — ביקשו שנשתמש בתמונות מקצועיות"
+                        : "לא הועלו תמונות"}
+                    </p>
+                  )}
+                  {err && (
+                    <p className="mt-2 text-xs text-[color:var(--focus-destructive)]">{err}</p>
+                  )}
+                  <Row l="קישור לתמונות" v={a.photosLink} link />
+                </Section>
+                {(reviews.length > 0 || shots.length > 0 || a.reviewsLink.trim()) && (
+                  <Section title={`המלצות לקוחות (${reviews.length + shots.length})`}>
+                    {reviews.length > 0 && (
+                      <ul className="space-y-3">
+                        {reviews.map((t, i) => (
+                          <li
+                            key={i}
+                            className="border-s-2 border-[color:var(--focus-border)] ps-3"
+                          >
+                            <p className="whitespace-pre-line">{t.text}</p>
+                            {t.name.trim() && (
+                              <p className="mt-0.5 text-[13px] text-[color:var(--focus-muted)]">
+                                {t.name}
+                              </p>
+                            )}
+                          </li>
+                        ))}
+                      </ul>
+                    )}
+                    {shots.length > 0 && (
+                      <div
+                        className={cn(
+                          "grid grid-cols-3 gap-2 sm:grid-cols-4",
+                          reviews.length > 0 && "mt-4",
+                        )}
+                      >
+                        {shots.map((f) => (
+                          <a
+                            key={f.path}
+                            href={urls[f.path]}
+                            target="_blank"
+                            rel="noreferrer"
+                            className="aspect-[3/4] overflow-hidden rounded-lg bg-[var(--focus-bg2)]"
+                          >
+                            {urls[f.path] && (
+                              <img
+                                src={urls[f.path]}
+                                alt={f.name}
+                                loading="lazy"
+                                className="size-full object-cover"
+                              />
+                            )}
+                          </a>
+                        ))}
+                      </div>
+                    )}
+                    <Row l="ביקורות" v={a.reviewsLink} link />
+                  </Section>
+                )}
+                <Section title="פרטי קשר לאתר">
+                  <Row l="טלפון" v={a.phone} ltr />
+                  <Row
+                    l="וואטסאפ"
+                    v={a.whatsappSame && !a.whatsapp.trim() ? a.phone && "כמו הטלפון" : a.whatsapp}
+                    ltr={!a.whatsappSame}
+                  />
+                  <Row l="מייל" v={a.email} ltr />
+                  <Row l="כתובת" v={a.address} />
+                  <Row l="שעות" v={a.hours} />
+                  <Row l="רשתות" v={a.social} />
+                  <Row
+                    l="דומיין"
+                    v={a.domain || (a.domainMode === "need" ? "אין עדיין — צריך עזרה" : "")}
+                    ltr={!!a.domain}
+                  />
+                </Section>
+                {a.custom.some((c) =>
+                  Array.isArray(c.value) ? c.value.length : c.value.trim(),
+                ) && (
+                  <Section title="שאלות נוספות">
+                    {a.custom
+                      .filter((c) => (Array.isArray(c.value) ? c.value.length : c.value.trim()))
+                      .map((c) => (
+                        <div key={c.id} className="py-1">
+                          <p className="text-[13px] text-[color:var(--focus-muted)]">{c.label}</p>
+                          <p className="whitespace-pre-line">
+                            {Array.isArray(c.value) ? c.value.join(" • ") : c.value}
+                          </p>
+                        </div>
+                      ))}
+                  </Section>
+                )}
+                {a.notes.trim() && (
+                  <Section title="הערות">
+                    <p className="whitespace-pre-line">{a.notes}</p>
+                  </Section>
+                )}
+              </>
             )}
           </div>
 
@@ -869,7 +919,7 @@ function BriefDetail({ b }: { b: Brief }) {
 }
 
 /** where the client is in the questionnaire (from the draft it saves as it goes) */
-function ClientProgress({ id }: { id: string }) {
+function ClientProgress({ id, kind }: { id: string; kind?: Brief["kind"] }) {
   const [d, setD] = React.useState<{ at: number; step: number; answers: BriefAnswers } | null>();
   React.useEffect(() => {
     let dead = false;
@@ -883,10 +933,12 @@ function ClientProgress({ id }: { id: string }) {
   }, [id]);
   if (d === undefined) return null;
   if (!d) return <p className="font-medium">הלקוח עוד לא התחיל למלא</p>;
-  const pct = Math.round(briefProgress(cleanAnswers(d.answers)) * 100);
+  const pct = Math.round(briefProgress(cleanAnswers(d.answers), kind) * 100);
   return (
     <div className="space-y-1.5">
-      <p className="font-medium">הלקוח התחיל למלא · שלב {d.step} מתוך 9</p>
+      <p className="font-medium">
+        הלקוח התחיל למלא · שלב {d.step} מתוך {kind === "store" ? 7 : 9}
+      </p>
       <div className="h-1.5 overflow-hidden rounded-full bg-[var(--focus-bg2)]">
         <i
           className="block h-full rounded-full bg-[var(--focus-primary)]"
@@ -897,6 +949,205 @@ function ClientProgress({ id }: { id: string }) {
         {pct}% מולא · עודכן {timeAgo(d.at)}
       </p>
     </div>
+  );
+}
+
+/** a filled online-store questionnaire: the answers, grouped like the steps the client saw */
+function StoreSections({
+  a,
+  b,
+  urls,
+  err,
+}: {
+  a: BriefAnswers;
+  b: Brief;
+  urls: Record<string, string>;
+  err: string;
+}) {
+  const imgs = b.files?.filter((f) => f.kind === "image") || [];
+  const docs = b.files?.filter((f) => f.kind === "doc") || [];
+  const audio = b.files?.filter((f) => f.kind === "audio") || [];
+  const qLabel = (id: string) =>
+    (a.custom || []).find((c) => c.id === id)?.label ||
+    (id === "look_styleNote" ? "איך תרצו שהחנות תיראה" : id);
+  const sites = a.sites.filter((s) => s.url.trim());
+  const has = (c: BriefAnswers["custom"][number]) =>
+    Array.isArray(c.value) ? c.value.length > 0 : !!c.value.trim();
+  const mine = (step: string) =>
+    (a.custom || []).filter((c) => c.id.startsWith(`${step}_`) && has(c));
+  const Answers = ({ step }: { step: string }) => (
+    <>
+      {mine(step).map((c) => (
+        <div key={c.id} className="py-1">
+          <p className="text-[13px] text-[color:var(--focus-muted)]">{c.label}</p>
+          {Array.isArray(c.value) ? (
+            <div className="mt-0.5 flex flex-wrap gap-1.5">
+              {c.value.map((x) => (
+                <span
+                  key={x}
+                  className="rounded-full border border-[color:var(--focus-border)] px-2.5 py-0.5 text-[13px]"
+                >
+                  {x}
+                </span>
+              ))}
+            </div>
+          ) : (
+            <p className="whitespace-pre-line">{c.value}</p>
+          )}
+        </div>
+      ))}
+    </>
+  );
+  const show = (step: string, extra = false) => extra || mine(step).length > 0;
+  const known = Object.keys(STORE_STEP_TITLES).map((k) => `${k}_`);
+  const others = (a.custom || []).filter((c) => !known.some((k) => c.id.startsWith(k)) && has(c));
+  return (
+    <>
+      {show("biz", !!(a.business || a.contactName)) && (
+        <Section title={STORE_STEP_TITLES.biz}>
+          <Row l="שם העסק" v={a.business || b.business} />
+          <Row l="איש קשר" v={a.contactName || b.client} />
+          <Answers step="biz" />
+        </Section>
+      )}
+      {(sites.length > 0 || a.avoid.trim()) && (
+        <Section title={STORE_STEP_TITLES.inspo}>
+          <ul className="space-y-1.5">
+            {sites.map((s, i) => (
+              <li key={i}>
+                <a
+                  href={/^https?:/i.test(s.url) ? s.url : `https://${s.url}`}
+                  target="_blank"
+                  rel="noreferrer"
+                  dir="ltr"
+                  className="font-medium text-[color:var(--focus-primary)] underline underline-offset-2"
+                >
+                  {s.url}
+                </a>
+                {s.note && <span className="text-[color:var(--focus-muted)]"> — {s.note}</span>}
+              </li>
+            ))}
+          </ul>
+          <Row l="לא רוצים" v={a.avoid} />
+        </Section>
+      )}
+      {show("catalog") && (
+        <Section title={STORE_STEP_TITLES.catalog}>
+          <Answers step="catalog" />
+        </Section>
+      )}
+      {(show("products") || docs.length > 0 || imgs.length > 0) && (
+        <Section title={STORE_STEP_TITLES.products}>
+          <Answers step="products" />
+          {docs.length > 0 && (
+            <div className="py-1">
+              <p className="text-[13px] text-[color:var(--focus-muted)]">
+                קבצי מוצרים ({docs.length})
+              </p>
+              <ul className="space-y-1">
+                {docs.map((f) => (
+                  <li key={f.path}>
+                    {urls[f.path] ? (
+                      <a
+                        href={urls[f.path]}
+                        target="_blank"
+                        rel="noreferrer"
+                        className="font-medium text-[color:var(--focus-primary)] underline underline-offset-2"
+                      >
+                        {f.name}
+                      </a>
+                    ) : (
+                      f.name
+                    )}
+                  </li>
+                ))}
+              </ul>
+            </div>
+          )}
+          {imgs.length > 0 && (
+            <div className="mt-2 grid grid-cols-3 gap-2 sm:grid-cols-4">
+              {imgs.map((f) => (
+                <a
+                  key={f.path}
+                  href={urls[f.path]}
+                  target="_blank"
+                  rel="noreferrer"
+                  className="aspect-square overflow-hidden rounded-lg bg-[var(--focus-bg2)]"
+                >
+                  {urls[f.path] && (
+                    <img
+                      src={urls[f.path]}
+                      alt={f.name}
+                      loading="lazy"
+                      className="size-full object-cover"
+                    />
+                  )}
+                </a>
+              ))}
+            </div>
+          )}
+          {err && <p className="mt-2 text-xs text-[color:var(--focus-destructive)]">{err}</p>}
+        </Section>
+      )}
+      {show("orders") && (
+        <Section title={STORE_STEP_TITLES.orders}>
+          <Answers step="orders" />
+        </Section>
+      )}
+      <Section title={STORE_STEP_TITLES.contact}>
+        <Row l="טלפון" v={a.phone} ltr />
+        <Row
+          l="וואטסאפ"
+          v={a.whatsappSame && !a.whatsapp.trim() ? a.phone && "כמו הטלפון" : a.whatsapp}
+          ltr={!a.whatsappSame}
+        />
+        <Row l="מייל" v={a.email} ltr />
+        <Row l="כתובת" v={a.address} />
+        <Row l="שעות" v={a.hours} />
+        <Row l="רשתות" v={a.social} />
+        <Row
+          l="דומיין"
+          v={a.domain || (a.domainMode === "need" ? "אין עדיין — צריך עזרה" : "")}
+          ltr={!!a.domain}
+        />
+        <Answers step="contact" />
+      </Section>
+      {audio.length > 0 && (
+        <Section title={`הקלטות (${audio.length})`}>
+          <ul className="space-y-2.5">
+            {audio.map((f, i) => (
+              <li key={f.path}>
+                <p className="text-[13px] text-[color:var(--focus-muted)]">
+                  {f.q ? qLabel(f.q) : `הקלטה ${i + 1}`}
+                </p>
+                {urls[f.path] ? (
+                  <audio controls preload="none" src={urls[f.path]} className="mt-1 w-full" />
+                ) : (
+                  <span>{f.name}</span>
+                )}
+              </li>
+            ))}
+          </ul>
+        </Section>
+      )}
+      {others.length > 0 && (
+        <Section title="שאלות נוספות">
+          {others.map((c) => (
+            <div key={c.id} className="py-1">
+              <p className="text-[13px] text-[color:var(--focus-muted)]">{c.label}</p>
+              <p className="whitespace-pre-line">
+                {Array.isArray(c.value) ? c.value.join(" • ") : c.value}
+              </p>
+            </div>
+          ))}
+        </Section>
+      )}
+      {a.notes.trim() && (
+        <Section title="הערות">
+          <p className="whitespace-pre-line">{a.notes}</p>
+        </Section>
+      )}
+    </>
   );
 }
 

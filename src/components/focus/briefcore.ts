@@ -2,6 +2,7 @@
  * Website brief — pure helpers shared by the client page,
  * the owner's panel and the server (no DOM, no store).
  * ============================================================ */
+import { STORE_STEP_TITLES } from "./storeform";
 import type { Brief, BriefAnswers } from "./types";
 
 export const emptyAnswers = (): BriefAnswers => ({
@@ -274,7 +275,105 @@ export function extractPalette(px: ArrayLike<number>, max = 5): string[] {
 const line = (label: string, v: string | undefined) =>
   v && v.trim() ? `- **${label}:** ${v.trim()}\n` : "";
 
-export function briefMarkdown(b: Pick<Brief, "client" | "business" | "answers" | "files">): string {
+type BriefLike = Pick<Brief, "client" | "business" | "answers" | "files"> & {
+  kind?: Brief["kind"];
+};
+
+const hasValue = (v: string | string[]) => (Array.isArray(v) ? v.length > 0 : !!v.trim());
+const valueText = (v: string | string[]) => (Array.isArray(v) ? v.join(", ") : v.trim());
+
+/** the answers to a step's own questions ("catalog_cats" → catalog), as markdown lines */
+function customLines(a: BriefAnswers, step: string): string {
+  let md = "";
+  for (const c of a.custom || []) {
+    if (!c.id.startsWith(`${step}_`) || !hasValue(c.value)) continue;
+    const v = valueText(c.value);
+    md += v.includes("\n") ? `- **${c.label}:**\n${v}\n` : `- **${c.label}:** ${v}\n`;
+  }
+  return md;
+}
+
+/** the online-store questionnaire, grouped like the questionnaire's steps */
+function storeMarkdown(b: BriefLike): string {
+  const a = { ...emptyAnswers(), ...(b.answers || {}) };
+  const files = b.files || [];
+  const logo = files.filter((f) => f.kind === "logo");
+  const imgs = files.filter((f) => f.kind === "image");
+  const docs = files.filter((f) => f.kind === "doc");
+  const audio = files.filter((f) => f.kind === "audio");
+  const sites = a.sites.filter((s) => s.url.trim());
+  const name = a.business || b.business || b.client;
+  const whatsapp =
+    a.whatsappSame && !a.whatsapp.trim() ? a.phone && `${a.phone} (כמו הטלפון)` : a.whatsapp;
+  const sec = (title: string, body: string) => (body ? `\n## ${title}\n${body}` : "");
+  let md = `# אפיון חנות אונליין — ${name}\n`;
+  md += sec(
+    STORE_STEP_TITLES.biz,
+    line("שם העסק", name) + line("איש קשר", a.contactName || b.client) + customLines(a, "biz"),
+  );
+  md += sec(
+    STORE_STEP_TITLES.look,
+    line(
+      "צבעים",
+      a.colorMode === "you"
+        ? "הלקוח משאיר לנו לבחור"
+        : a.colors.length
+          ? `${a.colors.join(", ")}${a.colorMode === "logo" ? " (נלקחו מהלוגו)" : ""}`
+          : "",
+    ) +
+      line("סגנון", a.styles.join(", ")) +
+      line("איך הלקוח מדמיין את החנות", a.styleNote) +
+      line(
+        "לוגו",
+        logo.length ? `${logo.map((f) => f.name).join(", ")} (בקובץ ה-ZIP)` : "אין לוגו",
+      ) +
+      customLines(a, "look"),
+  );
+  let inspo = "";
+  for (const s of sites)
+    inspo += `- ${s.url.trim()}${s.note.trim() ? ` — ${s.note.trim()}` : ""}\n`;
+  inspo += line("מה לא לעשות", a.avoid) + customLines(a, "inspo");
+  md += sec(STORE_STEP_TITLES.inspo, inspo);
+  md += sec(STORE_STEP_TITLES.catalog, customLines(a, "catalog"));
+  let prod = customLines(a, "products");
+  if (docs.length) prod += `- ${docs.length} קבצי מוצרים/מחירון בקובץ ה-ZIP (תיקיית docs)\n`;
+  if (imgs.length) prod += `- ${imgs.length} תמונות בקובץ ה-ZIP (תיקיית images)\n`;
+  const rec = audio.length
+    ? `\n_הלקוח הקליט ${audio.length} הקלטות. הטקסט שלהן כבר בתשובות, והקבצים עצמם בתיקיית audio ב-ZIP._\n`
+    : "";
+  md += sec(STORE_STEP_TITLES.products, prod);
+  md += sec(STORE_STEP_TITLES.orders, customLines(a, "orders"));
+  md += sec(
+    STORE_STEP_TITLES.contact,
+    line("טלפון", a.phone) +
+      line("וואטסאפ", whatsapp) +
+      line("מייל", a.email) +
+      line("כתובת", a.address) +
+      line("שעות פעילות", a.hours) +
+      line("רשתות חברתיות", a.social) +
+      line(
+        "דומיין",
+        a.domain.trim() || (a.domainMode === "need" ? "אין עדיין — צריך לעזור לבחור ולרכוש" : ""),
+      ) +
+      customLines(a, "contact"),
+  );
+  // questions the owner added later
+  const known = Object.keys(STORE_STEP_TITLES).map((k) => `${k}_`);
+  const extra = (a.custom || []).filter(
+    (c) => !known.some((k) => c.id.startsWith(k)) && hasValue(c.value),
+  );
+  if (extra.length) {
+    let body = "";
+    for (const c of extra) body += `- **${c.label}:** ${valueText(c.value)}\n`;
+    md += sec("שאלות נוספות", body);
+  }
+  md += rec;
+  if (a.notes.trim()) md += `\n## הערות נוספות\n${a.notes.trim()}\n`;
+  return md;
+}
+
+export function briefMarkdown(b: BriefLike): string {
+  if (b.kind === "store") return storeMarkdown(b);
   const a = { ...emptyAnswers(), ...(b.answers || {}) };
   const name = a.business || b.business || b.client;
   const files = b.files || [];
@@ -385,7 +484,20 @@ export function briefMarkdown(b: Pick<Brief, "client" | "business" | "answers" |
 }
 
 /** a ready-to-paste prompt for Claude / ChatGPT */
-export function briefPrompt(b: Pick<Brief, "client" | "business" | "answers" | "files">): string {
+export function briefPrompt(b: BriefLike): string {
+  if (b.kind === "store")
+    return `אתה מעצב ומפתח חנויות אונליין בכיר וקופירייטר מנוסה בעברית.
+לפניך אפיון שהלקוח מילא בעצמו. הוא כתב בחופשיות ובחלק מהשאלות דיבר (תמלול), ולכן הניסוח לא סופי. חלק מהשאלות נשארו ריקות בכוונה, ו"לא יודע, תעזרו לי" פירושו שההחלטה אצלך, עם המלצה קצרה.
+המשימה:
+1. לבנות את מבנה החנות: דף הבית, עמודי קטגוריות, עמוד מוצר, עגלה ותשלום, ועמודי המידע שהלקוח ביקש.
+2. ללטש את הטקסטים לשפה שיווקית, קצרה ובגובה העיניים, בלי להמציא עובדות, מוצרים או מחירים.
+3. לנסח בהתאם לתשובות: משלוחים, החזרות וביטולים, שאלות נפוצות ותקנון, כטיוטה בלבד. אין בזה ייעוץ משפטי ויש להציע ללקוח לבדוק אותה.
+4. להתאים את עמוד המוצר לאפשרויות שהלקוח ציין (מידות, התאמה אישית, העלאת קובץ ועוד) ולאופן ניהול המלאי.
+5. להגדיר שפה עיצובית: פלטת צבעים (HEX), טיפוגרפיה בעברית ותחושה כללית, לפי הסגנון, הצבעים וההשראה שהלקוח נתן.
+6. לרשום בסוף רשימה קצרה של מה שחסר כדי לעלות לאוויר (מוצרים, תמונות, פרטי סליקה וחשבוניות).
+האתר בעברית, מימין לשמאל, מותאם קודם כל לנייד.
+
+${briefMarkdown(b)}`;
   return `אתה מעצב ומפתח אתרים בכיר וקופירייטר מנוסה בעברית.
 לפניך אפיון שהלקוח מילא בעצמו. הוא כתב בחופשיות ולא בנוסח סופי — המשימה שלך:
 1. ללטש את כל הטקסטים לשפה שיווקית, קצרה ובגובה העיניים, בלי להמציא עובדות.
@@ -494,8 +606,22 @@ export function briefId(): string {
 }
 
 /** how much of the questionnaire is filled (0–1), for the owner's list */
-export function briefProgress(a?: BriefAnswers): number {
+export function briefProgress(a?: BriefAnswers, kind?: Brief["kind"]): number {
   if (!a) return 0;
+  if (kind === "store") {
+    const got = (id: string) => (a.custom || []).some((c) => c.id === id && hasValue(c.value));
+    const checks = [
+      a.business,
+      got("biz_about"),
+      a.colorMode === "you" || a.colors.length > 0 || a.styles.length > 0 || a.styleNote,
+      a.sites.some((s) => s.url.trim()) || a.avoid,
+      got("catalog_cats"),
+      got("products_count") || got("products_send") || got("products_link"),
+      got("orders_ship") || got("orders_pay"),
+      a.phone || a.email || a.whatsapp,
+    ];
+    return checks.filter(Boolean).length / checks.length;
+  }
   const checks = [
     a.business,
     a.tagline || a.industry,

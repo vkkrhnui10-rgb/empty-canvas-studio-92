@@ -50,6 +50,8 @@ interface UFile {
   err?: string;
   /** Google Drive file id, when it came from a Drive link */
   drive?: string;
+  /** the question it answers (store questionnaire: price list, product photos, recordings) */
+  q?: string;
 }
 interface Saved {
   answers: BriefAnswers;
@@ -192,6 +194,34 @@ const FormCtx = React.createContext<ResolvedForm>(resolveForm());
 
 const keyOf = (id: string) => `focus-brief-${id}`;
 const rid = () => Math.random().toString(36).slice(2, 10);
+
+const DOC_RE = /\.(xlsx|xls|csv|pdf|docx?|txt|numbers|pages|zip)$/i;
+const DOC_ACCEPT = ".xlsx,.xls,.csv,.pdf,.doc,.docx,.txt,.numbers,.pages,.zip";
+
+/** can this browser keep a voice recording (not just turn it into text)? */
+const canRecordAudio = () =>
+  typeof window !== "undefined" &&
+  typeof MediaRecorder !== "undefined" &&
+  !!navigator.mediaDevices?.getUserMedia;
+const audioMime = () => {
+  for (const m of ["audio/webm;codecs=opus", "audio/webm", "audio/mp4", "audio/ogg;codecs=opus"])
+    if (MediaRecorder.isTypeSupported?.(m)) return m;
+  return "";
+};
+
+/** what the store questionnaire's questions need from the page: files per question and recordings */
+interface StoreApi {
+  on: boolean;
+  files: UFile[];
+  retry: (f: UFile) => void;
+  remove: (key: string) => void;
+  blob: (key: string) => Blob | undefined;
+  addAudio: (q: string, b: Blob) => void;
+  addDocs: (f: File[], q: string) => void;
+  addPhotos: (f: File[], q: string) => void;
+  importDrive: (url: string, q: string) => Promise<number>;
+}
+const StoreCtx = React.createContext<StoreApi | null>(null);
 const first = (s: string) => s.trim().split(/\s+/)[0] || "";
 
 function load(id: string): Saved | null {
@@ -222,6 +252,7 @@ const draftBody = (a: BriefAnswers, files: UFile[], step: number) =>
         size: f.size,
         type: f.type,
         drive: f.drive,
+        q: f.q,
       })),
   });
 
@@ -300,7 +331,7 @@ export default function BriefPage({ id }: { id: string }) {
   const synced = React.useRef("");
   const pending = React.useRef("");
   const kb = useKeyboardOpen();
-  const canSpeak = React.useMemo(() => !!speechCtor(), []);
+  const speech = React.useMemo(() => !!speechCtor(), []);
 
   // preview: the editor sends the form over postMessage as it changes
   React.useEffect(() => {
@@ -512,7 +543,7 @@ export default function BriefPage({ id }: { id: string }) {
     await Promise.all(Array.from({ length: n }, worker));
   };
 
-  const addPhotos = async (list: File[], kind: "image" | "review" = "image") => {
+  const addPhotos = async (list: File[], kind: "image" | "review" = "image", q?: string) => {
     const ok = list.filter(isPhoto);
     const skipped = list.length - ok.length;
     if (skipped) {
@@ -531,6 +562,7 @@ export default function BriefPage({ id }: { id: string }) {
         status: "up",
         prog: 0,
         thumb: p.thumb,
+        q,
       };
       raw.current.set(f.key, p.blob);
       setFiles((fs) => [...fs, f]);
@@ -538,6 +570,56 @@ export default function BriefPage({ id }: { id: string }) {
     }
     if (kind === "image" && ok.length) set("noPhotos", false);
     await runQueue(queue, ([f, b]) => startUpload(f, b));
+  };
+
+  /** price lists / product sheets (store questionnaire) */
+  const addDocs = async (list: File[], q: string) => {
+    const ok = list.filter((f) => DOC_RE.test(f.name)).slice(0, 20);
+    if (ok.length < list.length) {
+      setSendErr("חלק מהקבצים לא נתמכים. מקבלים אקסל, PDF, וורד או טקסט");
+      setTimeout(() => setSendErr(""), 5000);
+    }
+    const queue: [UFile, Blob][] = ok.map((file) => [
+      {
+        key: rid(),
+        name: file.name,
+        kind: "doc" as const,
+        size: file.size,
+        type: file.type,
+        status: "up" as const,
+        prog: 0,
+        q,
+      },
+      file,
+    ]);
+    for (const [f, b] of queue) raw.current.set(f.key, b);
+    setFiles((fs) => [...fs, ...queue.map(([f]) => f)]);
+    await runQueue(queue, ([f, b]) => startUpload(f, b));
+  };
+
+  /** a voice recording, kept next to its transcript */
+  const addAudio = async (q: string, blob: Blob) => {
+    const t = blob.type;
+    const ext = t.includes("mp4")
+      ? "m4a"
+      : t.includes("ogg")
+        ? "ogg"
+        : t.includes("wav")
+          ? "wav"
+          : "webm";
+    const f: UFile = {
+      key: rid(),
+      name: `${q}-${Date.now().toString(36)}.${ext}`,
+      kind: "audio",
+      size: blob.size,
+      type: t.split(";")[0] || "audio/webm",
+      status: "up",
+      prog: 0,
+      q,
+    };
+    raw.current.set(f.key, blob);
+    setFiles((fs) => [...fs, f]);
+    await startUpload(f, blob);
   };
 
   /* ---------- Google Drive ---------- */
@@ -559,7 +641,7 @@ export default function BriefPage({ id }: { id: string }) {
   };
 
   /** returns how many files were found */
-  const importDrive = async (url: string, kind: Kind): Promise<number> => {
+  const importDrive = async (url: string, kind: Kind, q?: string): Promise<number> => {
     if (preview) throw new Error("בתצוגה המקדימה לא מייבאים. אצל הלקוח זה יעבוד");
     const { items } = await driveList(id, url);
     if (kind === "logo") {
@@ -578,6 +660,7 @@ export default function BriefPage({ id }: { id: string }) {
       prog: 0.1,
       thumb: driveThumb(it.id),
       drive: it.id,
+      q,
     }));
     setFiles((fs) => [...fs, ...list]);
     if (kind === "image" && list.length) set("noPhotos", false);
@@ -601,6 +684,8 @@ export default function BriefPage({ id }: { id: string }) {
 
   /* ---------- the owner's form ---------- */
   const F = React.useMemo(() => resolveForm(info?.form), [info?.form]);
+  /** the mic shows where speech-to-text works, or (store) where we can at least keep the recording */
+  const canSpeak = speech || (F.store && canRecordAudio());
   const STEPS: { k: StepK; t: string; h: string }[] = [{ k: "intro", t: "", h: "" }, ...F.steps];
   const LAST = STEPS.length - 1;
   const stepOf = (k: StepK) => STEPS.findIndex((x) => x.k === k);
@@ -660,7 +745,14 @@ export default function BriefPage({ id }: { id: string }) {
           answers: a,
           files: files
             .filter((f) => f.status === "done" && f.path)
-            .map((f) => ({ path: f.path, name: f.name, kind: f.kind, size: f.size, type: f.type })),
+            .map((f) => ({
+              path: f.path,
+              name: f.name,
+              kind: f.kind,
+              size: f.size,
+              type: f.type,
+              q: f.q,
+            })),
         }),
       });
       if (!r.ok) throw new Error((await r.json().catch(() => ({})))?.error || "השליחה נכשלה");
@@ -821,849 +913,902 @@ export default function BriefPage({ id }: { id: string }) {
 
   return (
     <FormCtx.Provider value={F}>
-      <div className={`bf ${kb ? "kb" : ""}`}>
-        <style>{BRIEF_CSS}</style>
-        {preview && <div className="bf-preview">תצוגה מקדימה · שום דבר לא נשמר</div>}
-        {!online && !preview && (
-          <div className="bf-offline" role="status">
-            אין חיבור לאינטרנט. מה שתמלאו נשמר בטלפון, ונמשיך לבד כשהחיבור יחזור.
-          </div>
-        )}
-        <header className="bf-top">
-          <div className="bf-top-in">
-            <span className="bf-brand">{title || "שאלון לבניית אתר"}</span>
-            {step > 0 && !preview && (
-              <span className={`bf-saved ${saved}`} aria-live="polite">
-                {saved === "saving" ? "שומר…" : "נשמר"}
-              </span>
-            )}
-          </div>
-          {step > 0 && (
-            <nav className="bf-steps" aria-label="שלבים">
-              {STEPS.slice(1).map((s, i) => (
-                <button
-                  key={s.k}
-                  className={i + 1 === step ? "on" : i + 1 < step || isReview ? "past" : ""}
-                  aria-label={`${i + 1}. ${s.t}`}
-                  aria-current={i + 1 === step ? "step" : undefined}
-                  onClick={() => go(i + 1)}
-                />
-              ))}
-            </nav>
-          )}
-        </header>
-
-        <main className="bf-main" onKeyDown={nextField}>
-          {welcome && (
-            <div className="bf-toast" role="status">
-              <b>ברוכים השבים!</b> ממשיכים מאיפה שעצרתם.
-              <button className="bf-link" onClick={() => go(0)}>
-                להתחלה
-              </button>
+      <StoreCtx.Provider
+        value={{
+          on: F.store,
+          files,
+          retry,
+          remove: removeFile,
+          blob: (k) => raw.current.get(k),
+          addAudio: (q, b) => void addAudio(q, b),
+          addDocs: (f, q) => void addDocs(f, q),
+          addPhotos: (f, q) => void addPhotos(f, "image", q),
+          importDrive: (u, q) => importDrive(u, "image", q),
+        }}
+      >
+        <div className={`bf ${kb ? "kb" : ""}`}>
+          <style>{BRIEF_CSS}</style>
+          {preview && <div className="bf-preview">תצוגה מקדימה · שום דבר לא נשמר</div>}
+          {!online && !preview && (
+            <div className="bf-offline" role="status">
+              אין חיבור לאינטרנט. מה שתמלאו נשמר בטלפון, ונמשיך לבד כשהחיבור יחזור.
             </div>
           )}
-          <div className={`bf-step ${dir.current}`} key={step}>
-            {step === 0 ? (
-              <section className="bf-hero">
-                <h1 className="bf-h1">כמה שאלות לפני שמתחילים לבנות את האתר</h1>
-                <div className="bf-bubble">
-                  {first(a.contactName) ? `היי ${first(a.contactName)}! ` : "היי! "}
-                  כאן {owner || "הלל רימון"}. {F.intro}
-                </div>
-                <p className="bf-hero-p">
-                  לא צריך לנסח מושלם. כתבו כמו שהייתם מסבירים לחבר, ואנחנו נלטש. אפשר לדלג על כל
-                  שאלה.
-                </p>
-                <div className="bf-intro-meta">
-                  <span>
-                    {LAST} שלבים, בערך {minutes} דקות
-                  </span>
-                  {canSpeak && <span>אפשר להקליט במקום להקליד</span>}
-                  <span>נשמר לבד, אפשר להמשיך מכל מכשיר</span>
-                </div>
-                <img
-                  className="bf-mascot"
-                  src="/brief/rimon-hello.webp"
-                  alt=""
-                  width={520}
-                  height={621}
-                />
-              </section>
-            ) : isReview ? (
-              <Review
-                steps={STEPS.slice(1)}
-                lines={(k) =>
-                  reviewLines(k, a, { logo: !!logo, photos: photos.length, shots: shots.length, F })
-                }
-                missing={missing}
-                missingSteps={missingSteps}
-                failed={failed}
-                uploading={queued ? 0 : uploading}
-                onRetry={() => files.filter((f) => f.status === "err").forEach(retry)}
-                onEdit={(n) => go(n, { fromReview: true })}
-                headRef={headRef}
-              />
-            ) : (
-              <>
-                <p className="bf-kicker">
-                  שלב {step} מתוך {LAST}
-                </p>
-                <h2 className="bf-h2" ref={headRef} tabIndex={-1}>
-                  {S.t}
-                </h2>
-                <p className="bf-hint">{S.h}</p>
-                {step === LAST && !fromReview && (
-                  <div className="bf-cheer">
-                    <img src="/brief/rimon-point.webp" alt="" width={520} height={678} />
-                    <span className="bf-bubble">כמעט סיימנו! עוד כמה פרטים ושולחים.</span>
+          <header className="bf-top">
+            <div className="bf-top-in">
+              <span className="bf-brand">
+                {title || (F.store ? "שאלון לבניית חנות" : "שאלון לבניית אתר")}
+              </span>
+              {step > 0 && !preview && (
+                <span className={`bf-saved ${saved}`} aria-live="polite">
+                  {saved === "saving" ? "שומר…" : "נשמר"}
+                </span>
+              )}
+            </div>
+            {step > 0 && (
+              <nav className="bf-steps" aria-label="שלבים">
+                {STEPS.slice(1).map((s, i) => (
+                  <button
+                    key={s.k}
+                    className={i + 1 === step ? "on" : i + 1 < step || isReview ? "past" : ""}
+                    aria-label={`${i + 1}. ${s.t}`}
+                    aria-current={i + 1 === step ? "step" : undefined}
+                    onClick={() => go(i + 1)}
+                  />
+                ))}
+              </nav>
+            )}
+          </header>
+
+          <main className="bf-main" onKeyDown={nextField}>
+            {welcome && (
+              <div className="bf-toast" role="status">
+                <b>ברוכים השבים!</b> ממשיכים מאיפה שעצרתם.
+                <button className="bf-link" onClick={() => go(0)}>
+                  להתחלה
+                </button>
+              </div>
+            )}
+            <div className={`bf-step ${dir.current}`} key={step}>
+              {step === 0 ? (
+                <section className="bf-hero">
+                  <h1 className="bf-h1">
+                    {F.store
+                      ? "כמה שאלות לפני שמתחילים לבנות את החנות"
+                      : "כמה שאלות לפני שמתחילים לבנות את האתר"}
+                  </h1>
+                  <div className="bf-bubble">
+                    {first(a.contactName) ? `היי ${first(a.contactName)}! ` : "היי! "}
+                    כאן {owner || "הלל רימון"}. {F.intro}
                   </div>
-                )}
-                <div className="bf-card">
-                  {S.k === "biz" && (
-                    <>
-                      <Fq k="business">
-                        <Text
-                          value={a.business}
-                          onChange={(v) => set("business", v)}
-                          placeholder="למשל: גני השרון"
-                          autoComplete="organization"
-                        />
-                      </Fq>
-                      <Fq k="contactName" optional>
-                        <Text
-                          value={a.contactName}
-                          onChange={(v) => set("contactName", v)}
-                          autoComplete="name"
-                        />
-                      </Fq>
-                      <Fq k="industry">
-                        <Text
-                          value={a.industry}
-                          onChange={(v) => set("industry", v)}
-                          placeholder="למשל: גינון, קוסמטיקה, עריכת דין"
-                        />
-                      </Fq>
-                      <Fq k="tagline">
-                        <Area
-                          value={a.tagline}
-                          onChange={(v) => set("tagline", v)}
-                          rows={1}
-                          placeholder="למשל: גינות מעוצבות לבתים פרטיים בשרון"
-                          mic={canSpeak}
-                        />
-                      </Fq>
-                      <Fq k="audience">
-                        <Text
-                          value={a.audience}
-                          onChange={(v) => set("audience", v)}
-                          placeholder="למשל: משפחות צעירות, עסקים קטנים"
-                        />
-                      </Fq>
-                      <Fq k="area">
-                        <Text
-                          value={a.area}
-                          onChange={(v) => set("area", v)}
-                          placeholder="למשל: השרון והמרכז, כל הארץ, אונליין"
-                        />
-                      </Fq>
-                    </>
+                  <p className="bf-hero-p">
+                    לא צריך לנסח מושלם. כתבו כמו שהייתם מסבירים לחבר, ואנחנו נלטש. אפשר לדלג על כל
+                    שאלה.
+                  </p>
+                  <div className="bf-intro-meta">
+                    <span>
+                      {LAST} שלבים, בערך {minutes} דקות
+                    </span>
+                    {canSpeak && (
+                      <span>
+                        {F.store
+                          ? "אפשר להקליט במקום להקליד, וההקלטה נשמרת"
+                          : "אפשר להקליט במקום להקליד"}
+                      </span>
+                    )}
+                    <span>נשמר לבד, אפשר להמשיך מכל מכשיר</span>
+                  </div>
+                  <img
+                    className="bf-mascot"
+                    src="/brief/rimon-hello.webp"
+                    alt=""
+                    width={520}
+                    height={621}
+                  />
+                </section>
+              ) : isReview ? (
+                <Review
+                  steps={STEPS.slice(1)}
+                  lines={(k) =>
+                    reviewLines(k, a, {
+                      logo: !!logo,
+                      photos: photos.length,
+                      shots: shots.length,
+                      F,
+                    })
+                  }
+                  missing={missing}
+                  missingSteps={missingSteps}
+                  failed={failed}
+                  uploading={queued ? 0 : uploading}
+                  onRetry={() => files.filter((f) => f.status === "err").forEach(retry)}
+                  onEdit={(n) => go(n, { fromReview: true })}
+                  headRef={headRef}
+                />
+              ) : (
+                <>
+                  <p className="bf-kicker">
+                    שלב {step} מתוך {LAST}
+                  </p>
+                  <h2 className="bf-h2" ref={headRef} tabIndex={-1}>
+                    {S.t}
+                  </h2>
+                  <p className="bf-hint">{S.h}</p>
+                  {step === LAST && !fromReview && (
+                    <div className="bf-cheer">
+                      <img src="/brief/rimon-point.webp" alt="" width={520} height={678} />
+                      <span className="bf-bubble">כמעט סיימנו! עוד כמה פרטים ושולחים.</span>
+                    </div>
                   )}
-
-                  {S.k === "site" && (
-                    <>
-                      <Fq k="mainAction">
-                        <Chips
-                          options={F.options("mainAction")}
-                          value={a.mainAction ? [a.mainAction] : []}
-                          single
-                          onChange={(v) => set("mainAction", v[0] || "")}
-                        />
-                      </Fq>
-                      <Fq k="pages">
-                        <Chips
-                          options={F.options("pages")}
-                          value={a.pages}
-                          onChange={(v) => set("pages", v)}
-                        />
-                      </Fq>
-                      <Fq k="features" optional>
-                        <Chips
-                          options={F.options("features")}
-                          value={a.features}
-                          onChange={(v) => set("features", v)}
-                        />
-                      </Fq>
-                      <Fq k="currentSite" optional>
-                        <Text
-                          value={a.currentSite}
-                          onChange={(v) => set("currentSite", v)}
-                          check={checkUrl}
-                          placeholder="www.example.co.il"
-                          ltr
-                          inputMode="url"
-                        />
-                      </Fq>
-                      {F.on("currentSite") && a.currentSite.trim() && (
-                        <Q label="מה לא עובד בו?" optional>
+                  <div className="bf-card">
+                    {S.k === "biz" && (
+                      <>
+                        <Fq k="business">
                           <Text
-                            value={a.currentNote}
-                            onChange={(v) => set("currentNote", v)}
-                            placeholder="למשל: נראה מיושן, לא מביא פניות, קשה לעדכן"
-                          />
-                        </Q>
-                      )}
-                      <Fq k="deadline">
-                        <Chips
-                          options={F.options("deadline")}
-                          value={a.deadline ? [a.deadline] : []}
-                          single
-                          onChange={(v) => set("deadline", v[0] || "")}
-                        />
-                      </Fq>
-                    </>
-                  )}
-
-                  {S.k === "story" && (
-                    <>
-                      <Fq k="about">
-                        <Area
-                          value={a.about}
-                          onChange={(v) => set("about", v)}
-                          rows={6}
-                          mic={canSpeak}
-                        />
-                      </Fq>
-                      <Fq k="years" optional>
-                        <Text
-                          value={a.years}
-                          onChange={(v) => set("years", v)}
-                          inputMode="numeric"
-                          placeholder="למשל: 12"
-                          short
-                        />
-                      </Fq>
-                      <Fq k="highlights">
-                        <Chips
-                          options={F.options("highlights")}
-                          value={a.highlights}
-                          onChange={(v) => set("highlights", v)}
-                        />
-                      </Fq>
-                      <Fq k="unique" optional>
-                        <Area
-                          value={a.unique}
-                          onChange={(v) => set("unique", v)}
-                          rows={2}
-                          placeholder="משהו שמתחרים לא יכולים להגיד על עצמם"
-                          mic={canSpeak}
-                        />
-                      </Fq>
-                      <Fq k="stats" optional>
-                        <Text
-                          value={a.stats}
-                          onChange={(v) => set("stats", v)}
-                          placeholder="למשל: 500 לקוחות, 1,200 גינות, דירוג 4.9 בגוגל"
-                        />
-                      </Fq>
-                    </>
-                  )}
-
-                  {S.k === "services" && (
-                    <>
-                      <Fq k="services">
-                        <div className="bf-group">
-                          {a.services.map((s, i) => (
-                            <div className="bf-item" key={i}>
-                              <div className="bf-row">
-                                <input
-                                  className="bf-in"
-                                  value={s.name}
-                                  placeholder="שם השירות"
-                                  aria-label={`שירות ${i + 1}`}
-                                  enterKeyHint="next"
-                                  onChange={(e) => listSet("services", i, { name: e.target.value })}
-                                />
-                                <input
-                                  className="bf-in bf-price"
-                                  value={s.price || ""}
-                                  placeholder="מחיר"
-                                  aria-label="מחיר (לא חובה)"
-                                  enterKeyHint="next"
-                                  onChange={(e) =>
-                                    listSet("services", i, { price: e.target.value })
-                                  }
-                                />
-                              </div>
-                              <Area
-                                value={s.desc}
-                                rows={2}
-                                placeholder="מה זה כולל, למי זה מתאים"
-                                onChange={(v) => listSet("services", i, { desc: v })}
-                                mic={canSpeak}
-                              />
-                              {a.services.length > 1 && (
-                                <Del label="הסרת השירות" onClick={() => listDel("services", i)} />
-                              )}
-                            </div>
-                          ))}
-                        </div>
-                        {a.services.length < 30 && (
-                          <button
-                            className="bf-add"
-                            onClick={() =>
-                              set("services", [...a.services, { name: "", desc: "", price: "" }])
-                            }
-                          >
-                            הוספת שירות
-                          </button>
-                        )}
-                        <p className="bf-small" style={{ margin: "-12px 0 22px" }}>
-                          מחיר לא חובה. אפשר גם "החל מ-" או "לפי הצעת מחיר".
-                        </p>
-                      </Fq>
-
-                      <Fq k="faq" optional>
-                        <div className="bf-group">
-                          {a.faq.map((f, i) => (
-                            <div className="bf-item" key={i}>
-                              <input
-                                className="bf-in"
-                                value={f.q}
-                                placeholder="למשל: כמה זמן לוקחת עבודה?"
-                                aria-label={`שאלה ${i + 1}`}
-                                enterKeyHint="next"
-                                onChange={(e) => listSet("faq", i, { q: e.target.value })}
-                              />
-                              {f.q.trim() && (
-                                <Area
-                                  value={f.a}
-                                  rows={1}
-                                  placeholder="התשובה בקצרה"
-                                  onChange={(v) => listSet("faq", i, { a: v })}
-                                  mic={canSpeak}
-                                />
-                              )}
-                              {a.faq.length > 1 && (
-                                <Del label="הסרת השאלה" onClick={() => listDel("faq", i)} />
-                              )}
-                            </div>
-                          ))}
-                        </div>
-                        {a.faq.length < 30 && (
-                          <button
-                            className="bf-add"
-                            onClick={() => set("faq", [...a.faq, { q: "", a: "" }])}
-                          >
-                            הוספת שאלה
-                          </button>
-                        )}
-                      </Fq>
-                    </>
-                  )}
-
-                  {S.k === "look" && (
-                    <>
-                      <Fq k="logo" optional>
-                        {logo ? (
-                          <div className="bf-logo">
-                            <div className="bf-logo-img">
-                              {logo.thumb ? <img src={logo.thumb} alt="הלוגו" /> : null}
-                            </div>
-                            <div className="bf-logo-side">
-                              <span className="bf-logo-name">{logo.name}</span>
-                              <FileState f={logo} onRetry={() => retry(logo)} />
-                              <label className="bf-link">
-                                החלפה
-                                <input
-                                  type="file"
-                                  hidden
-                                  accept="image/*,.svg,.pdf,.ai,.eps"
-                                  onChange={(e) =>
-                                    e.target.files?.[0] && addLogo(e.target.files[0])
-                                  }
-                                />
-                              </label>
-                            </div>
-                          </div>
-                        ) : (
-                          <>
-                            <Drop
-                              accept="image/*,.svg,.pdf,.ai,.eps"
-                              onFiles={(f) => f[0] && addLogo(f[0])}
-                              title="העלאת לוגו"
-                              sub="PNG, SVG, JPG או PDF. עדיף הקובץ המקורי מהמעצב"
-                            />
-                            <DriveLink
-                              label="הלוגו בגוגל דרייב? הדביקו קישור"
-                              onImport={(u) => importDrive(u, "logo")}
-                            />
-                          </>
-                        )}
-                      </Fq>
-
-                      <Fq k="colors">
-                        <div className="bf-seg" role="radiogroup" aria-label="צבעים">
-                          {(
-                            [
-                              ["logo", "מהלוגו"],
-                              ["custom", "אבחר בעצמי"],
-                              ["you", "תבחרו אתם"],
-                            ] as const
-                          ).map(([v, l]) => (
-                            <button
-                              key={v}
-                              role="radio"
-                              aria-checked={a.colorMode === v}
-                              className={a.colorMode === v ? "on" : ""}
-                              onClick={() =>
-                                setA((x) => ({
-                                  ...x,
-                                  colorMode: v,
-                                  colors:
-                                    v === "logo"
-                                      ? palette.length
-                                        ? palette
-                                        : x.colors
-                                      : v === "custom"
-                                        ? x.colors.length
-                                          ? x.colors
-                                          : palette
-                                        : x.colors,
-                                }))
-                              }
-                            >
-                              {l}
-                            </button>
-                          ))}
-                        </div>
-                        {a.colorMode === "logo" &&
-                          (palette.length ? (
-                            <>
-                              <div className="bf-sws">
-                                {palette.map((c) => {
-                                  const on = a.colors.includes(c);
-                                  return (
-                                    <button
-                                      key={c}
-                                      className="bf-sw"
-                                      aria-pressed={on}
-                                      onClick={() =>
-                                        set(
-                                          "colors",
-                                          on ? a.colors.filter((x) => x !== c) : [...a.colors, c],
-                                        )
-                                      }
-                                    >
-                                      <span className="bf-sw-c" style={{ background: c }} />
-                                      <span dir="ltr">{c}</span>
-                                    </button>
-                                  );
-                                })}
-                              </div>
-                              <p className="bf-small">
-                                הצבעים שמצאנו בלוגו. לחיצה על צבע מוציאה אותו.
-                              </p>
-                            </>
-                          ) : (
-                            <p className="bf-small">
-                              {logo
-                                ? "לא הצלחנו לקרוא צבעים מהקובץ הזה. אפשר לבחור בעצמכם או להשאיר לנו."
-                                : "אחרי שתעלו לוגו, הצבעים שלו יופיעו כאן."}
-                            </p>
-                          ))}
-                        {a.colorMode === "custom" && (
-                          <div className="bf-sws">
-                            {a.colors.map((c, i) => (
-                              <div key={i} className="bf-sw">
-                                <label className="bf-sw-c" style={{ background: c }}>
-                                  <input
-                                    type="color"
-                                    value={c}
-                                    aria-label={`צבע ${i + 1}`}
-                                    onChange={(e) =>
-                                      set(
-                                        "colors",
-                                        a.colors.map((x, j) => (j === i ? e.target.value : x)),
-                                      )
-                                    }
-                                  />
-                                </label>
-                                <button
-                                  className="bf-sw-x"
-                                  onClick={() =>
-                                    set(
-                                      "colors",
-                                      a.colors.filter((_, j) => j !== i),
-                                    )
-                                  }
-                                >
-                                  הסרה
-                                </button>
-                              </div>
-                            ))}
-                            {a.colors.length < 6 && (
-                              <button
-                                className="bf-sw-add"
-                                aria-label="הוספת צבע"
-                                onClick={() => set("colors", [...a.colors, "#3a5bd9"])}
-                              >
-                                +
-                              </button>
-                            )}
-                          </div>
-                        )}
-                        {a.colorMode === "you" && (
-                          <p className="bf-small">נציע לכם צבעים שמתאימים לתחום ולסגנון.</p>
-                        )}
-                      </Fq>
-
-                      <Fq k="tone">
-                        <div className="bf-styles">
-                          {F.options("tone").map((v) => {
-                            const on = a.tone === v;
-                            const d = TONES.find((t) => t.v === v)?.d;
-                            return (
-                              <button
-                                key={v}
-                                className={`bf-style bf-tone ${on ? "on" : ""}`}
-                                aria-pressed={on}
-                                onClick={() => set("tone", on ? "" : v)}
-                              >
-                                <span>
-                                  <b>{v}</b>
-                                  {d && <small>{d}</small>}
-                                </span>
-                              </button>
-                            );
-                          })}
-                        </div>
-                      </Fq>
-                      <Fq k="styleNote" optional>
-                        <Text
-                          value={a.styleNote}
-                          onChange={(v) => set("styleNote", v)}
-                          placeholder="למשל: לא אוהב ורוד, רוצה שירגיש כמו בוטיק"
-                        />
-                      </Fq>
-                    </>
-                  )}
-
-                  {S.k === "inspo" && (
-                    <>
-                      <Fq k="sites" optional>
-                        <div className="bf-group">
-                          {a.sites.map((s, i) => (
-                            <div className="bf-item" key={i}>
-                              <input
-                                className="bf-in"
-                                dir="ltr"
-                                inputMode="url"
-                                enterKeyHint="next"
-                                autoCapitalize="none"
-                                value={s.url}
-                                placeholder="www.example.co.il"
-                                aria-label={`אתר ${i + 1}`}
-                                onChange={(e) => listSet("sites", i, { url: e.target.value })}
-                              />
-                              <input
-                                className="bf-in"
-                                value={s.note}
-                                enterKeyHint="next"
-                                placeholder="מה אהבתם בו?"
-                                onChange={(e) => listSet("sites", i, { note: e.target.value })}
-                              />
-                              {a.sites.length > 1 && (
-                                <Del label="הסרת האתר" onClick={() => listDel("sites", i)} />
-                              )}
-                            </div>
-                          ))}
-                        </div>
-                        {a.sites.length < 6 && (
-                          <button
-                            className="bf-add"
-                            onClick={() => set("sites", [...a.sites, { url: "", note: "" }])}
-                          >
-                            הוספת אתר
-                          </button>
-                        )}
-                      </Fq>
-                      <Fq k="competitors" optional>
-                        <Text
-                          value={a.competitors}
-                          onChange={(v) => set("competitors", v)}
-                          placeholder="למשל: גינות הדר, www.example.co.il"
-                        />
-                      </Fq>
-                      <Fq k="avoid" optional>
-                        <Text
-                          value={a.avoid}
-                          onChange={(v) => set("avoid", v)}
-                          placeholder="למשל: אתר עמוס, צבעים כהים"
-                        />
-                      </Fq>
-                    </>
-                  )}
-
-                  {S.k === "photos" && (
-                    <>
-                      <Fq k="photos" bare>
-                        <Drop
-                          multiple
-                          accept="image/*"
-                          onFiles={(f) => addPhotos(f)}
-                          title={F.label("photos")}
-                          sub="אפשר לבחור כמה בבת אחת. התמונות מוקטנות אוטומטית"
-                        />
-                        <FilesBtn onFiles={(f) => addPhotos(f)} />
-                        <DriveLink
-                          label="או הדביקו קישור לתיקייה בגוגל דרייב"
-                          onImport={(u) => importDrive(u, "image")}
-                        />
-                        <Thumbs list={photos} retry={retry} remove={removeFile} />
-                        <label className="bf-check-row">
-                          <input
-                            type="checkbox"
-                            checked={a.noPhotos}
-                            onChange={(e) => set("noPhotos", e.target.checked)}
-                          />
-                          <span>אין לי תמונות כרגע. תשתמשו בתמונות מקצועיות שמתאימות לתחום.</span>
-                        </label>
-                      </Fq>
-                      <Fq k="photosLink" optional>
-                        <Text
-                          value={a.photosLink}
-                          onChange={(v) => set("photosLink", v)}
-                          check={checkUrl}
-                          placeholder="https://"
-                          ltr
-                          inputMode="url"
-                        />
-                      </Fq>
-                    </>
-                  )}
-
-                  {S.k === "reviews" && (
-                    <>
-                      <Fq k="testimonials" bare>
-                        <div className="bf-group">
-                          {a.testimonials.map((t, i) => (
-                            <div className="bf-item" key={i}>
-                              <Area
-                                value={t.text}
-                                rows={3}
-                                placeholder="מה הלקוח אמר עליכם"
-                                onChange={(v) => listSet("testimonials", i, { text: v })}
-                              />
-                              <input
-                                className="bf-in"
-                                value={t.name}
-                                enterKeyHint="next"
-                                placeholder="שם הלקוח, ואם רוצים גם תפקיד"
-                                onChange={(e) =>
-                                  listSet("testimonials", i, { name: e.target.value })
-                                }
-                              />
-                              {a.testimonials.length > 1 && (
-                                <Del
-                                  label="הסרת ההמלצה"
-                                  onClick={() => listDel("testimonials", i)}
-                                />
-                              )}
-                            </div>
-                          ))}
-                        </div>
-                        {a.testimonials.length < 30 && (
-                          <button
-                            className="bf-add"
-                            onClick={() =>
-                              set("testimonials", [...a.testimonials, { name: "", text: "" }])
-                            }
-                          >
-                            הוספת המלצה
-                          </button>
-                        )}
-                      </Fq>
-                      <Fq k="reviewShots" optional>
-                        <Drop
-                          multiple
-                          accept="image/*"
-                          onFiles={(f) => addPhotos(f, "review")}
-                          title="העלאת צילומי מסך"
-                          sub="אפשר כמה בבת אחת"
-                        />
-                        <FilesBtn onFiles={(f) => addPhotos(f, "review")} />
-                        <Thumbs list={shots} retry={retry} remove={removeFile} />
-                      </Fq>
-                      <Fq k="reviewsLink" optional>
-                        <Text
-                          value={a.reviewsLink}
-                          onChange={(v) => set("reviewsLink", v)}
-                          check={checkUrl}
-                          placeholder="https://"
-                          ltr
-                          inputMode="url"
-                        />
-                      </Fq>
-                    </>
-                  )}
-
-                  {S.k === "contact" && (
-                    <>
-                      <div className="bf-two">
-                        <Fq k="phone">
-                          <Text
-                            value={a.phone}
-                            onChange={(v) => set("phone", v)}
-                            check={checkPhone}
-                            type="tel"
-                            ltr
-                            autoComplete="tel"
+                            value={a.business}
+                            onChange={(v) => set("business", v)}
+                            placeholder="למשל: גני השרון"
+                            autoComplete="organization"
                           />
                         </Fq>
-                        <Fq k="email">
+                        <Fq k="contactName" optional>
                           <Text
-                            value={a.email}
-                            onChange={(v) => set("email", v)}
-                            check={checkEmail}
-                            type="email"
-                            ltr
-                            autoComplete="email"
+                            value={a.contactName}
+                            onChange={(v) => set("contactName", v)}
+                            autoComplete="name"
                           />
                         </Fq>
-                      </div>
-                      {F.on("whatsapp") && (
-                        <>
-                          {F.on("phone") && (
-                            <label className="bf-check-row bf-check-tight">
-                              <input
-                                type="checkbox"
-                                checked={a.whatsappSame}
-                                onChange={(e) => set("whatsappSame", e.target.checked)}
-                              />
-                              <span>הוואטסאפ באותו מספר</span>
-                            </label>
-                          )}
-                          {(!a.whatsappSame || !F.on("phone")) && (
-                            <Fq k="whatsapp">
-                              <Text
-                                value={a.whatsapp}
-                                onChange={(v) => set("whatsapp", v)}
-                                check={checkPhone}
-                                type="tel"
-                                ltr
-                              />
-                            </Fq>
-                          )}
-                        </>
-                      )}
-                      <Fq k="address" optional>
-                        <Text
-                          value={a.address}
-                          onChange={(v) => set("address", v)}
-                          autoComplete="street-address"
-                        />
-                      </Fq>
-                      <Fq k="hours" optional>
-                        <Text
-                          value={a.hours}
-                          onChange={(v) => set("hours", v)}
-                          placeholder="א׳–ה׳ 9:00–18:00"
-                        />
-                      </Fq>
-                      <Fq k="social" optional>
-                        <Area
-                          value={a.social}
-                          onChange={(v) => set("social", v)}
-                          rows={2}
-                          placeholder={"אינסטגרם: @...\nפייסבוק: ..."}
-                        />
-                      </Fq>
-                      <Fq k="domain">
-                        <div className="bf-seg" role="radiogroup" aria-label="דומיין">
-                          {(
-                            [
-                              ["have", "יש לי"],
-                              ["need", "אין לי עדיין"],
-                            ] as const
-                          ).map(([v, l]) => (
-                            <button
-                              key={v}
-                              role="radio"
-                              aria-checked={a.domainMode === v}
-                              className={a.domainMode === v ? "on" : ""}
-                              onClick={() => set("domainMode", a.domainMode === v ? "" : v)}
-                            >
-                              {l}
-                            </button>
-                          ))}
-                        </div>
-                        {a.domainMode === "have" && (
+                        <Fq k="industry">
                           <Text
-                            value={a.domain}
-                            onChange={(v) => set("domain", v)}
+                            value={a.industry}
+                            onChange={(v) => set("industry", v)}
+                            placeholder="למשל: גינון, קוסמטיקה, עריכת דין"
+                          />
+                        </Fq>
+                        <Fq k="tagline">
+                          <Area
+                            value={a.tagline}
+                            onChange={(v) => set("tagline", v)}
+                            rows={1}
+                            placeholder="למשל: גינות מעוצבות לבתים פרטיים בשרון"
+                            mic={canSpeak}
+                          />
+                        </Fq>
+                        <Fq k="audience">
+                          <Text
+                            value={a.audience}
+                            onChange={(v) => set("audience", v)}
+                            placeholder="למשל: משפחות צעירות, עסקים קטנים"
+                          />
+                        </Fq>
+                        <Fq k="area">
+                          <Text
+                            value={a.area}
+                            onChange={(v) => set("area", v)}
+                            placeholder="למשל: השרון והמרכז, כל הארץ, אונליין"
+                          />
+                        </Fq>
+                      </>
+                    )}
+
+                    {S.k === "site" && (
+                      <>
+                        <Fq k="mainAction">
+                          <Chips
+                            options={F.options("mainAction")}
+                            value={a.mainAction ? [a.mainAction] : []}
+                            single
+                            onChange={(v) => set("mainAction", v[0] || "")}
+                          />
+                        </Fq>
+                        <Fq k="pages">
+                          <Chips
+                            options={F.options("pages")}
+                            value={a.pages}
+                            onChange={(v) => set("pages", v)}
+                          />
+                        </Fq>
+                        <Fq k="features" optional>
+                          <Chips
+                            options={F.options("features")}
+                            value={a.features}
+                            onChange={(v) => set("features", v)}
+                          />
+                        </Fq>
+                        <Fq k="currentSite" optional>
+                          <Text
+                            value={a.currentSite}
+                            onChange={(v) => set("currentSite", v)}
                             check={checkUrl}
                             placeholder="www.example.co.il"
                             ltr
                             inputMode="url"
                           />
+                        </Fq>
+                        {F.on("currentSite") && a.currentSite.trim() && (
+                          <Q label="מה לא עובד בו?" optional>
+                            <Text
+                              value={a.currentNote}
+                              onChange={(v) => set("currentNote", v)}
+                              placeholder="למשל: נראה מיושן, לא מביא פניות, קשה לעדכן"
+                            />
+                          </Q>
                         )}
-                        {a.domainMode === "need" && (
-                          <p className="bf-small">נעזור לבחור ולרכוש דומיין שמתאים לעסק.</p>
+                        <Fq k="deadline">
+                          <Chips
+                            options={F.options("deadline")}
+                            value={a.deadline ? [a.deadline] : []}
+                            single
+                            onChange={(v) => set("deadline", v[0] || "")}
+                          />
+                        </Fq>
+                      </>
+                    )}
+
+                    {S.k === "story" && (
+                      <>
+                        <Fq k="about">
+                          <Area
+                            value={a.about}
+                            onChange={(v) => set("about", v)}
+                            rows={6}
+                            mic={canSpeak}
+                          />
+                        </Fq>
+                        <Fq k="years" optional>
+                          <Text
+                            value={a.years}
+                            onChange={(v) => set("years", v)}
+                            inputMode="numeric"
+                            placeholder="למשל: 12"
+                            short
+                          />
+                        </Fq>
+                        <Fq k="highlights">
+                          <Chips
+                            options={F.options("highlights")}
+                            value={a.highlights}
+                            onChange={(v) => set("highlights", v)}
+                          />
+                        </Fq>
+                        <Fq k="unique" optional>
+                          <Area
+                            value={a.unique}
+                            onChange={(v) => set("unique", v)}
+                            rows={2}
+                            placeholder="משהו שמתחרים לא יכולים להגיד על עצמם"
+                            mic={canSpeak}
+                          />
+                        </Fq>
+                        <Fq k="stats" optional>
+                          <Text
+                            value={a.stats}
+                            onChange={(v) => set("stats", v)}
+                            placeholder="למשל: 500 לקוחות, 1,200 גינות, דירוג 4.9 בגוגל"
+                          />
+                        </Fq>
+                      </>
+                    )}
+
+                    {S.k === "services" && (
+                      <>
+                        <Fq k="services">
+                          <div className="bf-group">
+                            {a.services.map((s, i) => (
+                              <div className="bf-item" key={i}>
+                                <div className="bf-row">
+                                  <input
+                                    className="bf-in"
+                                    value={s.name}
+                                    placeholder="שם השירות"
+                                    aria-label={`שירות ${i + 1}`}
+                                    enterKeyHint="next"
+                                    onChange={(e) =>
+                                      listSet("services", i, { name: e.target.value })
+                                    }
+                                  />
+                                  <input
+                                    className="bf-in bf-price"
+                                    value={s.price || ""}
+                                    placeholder="מחיר"
+                                    aria-label="מחיר (לא חובה)"
+                                    enterKeyHint="next"
+                                    onChange={(e) =>
+                                      listSet("services", i, { price: e.target.value })
+                                    }
+                                  />
+                                </div>
+                                <Area
+                                  value={s.desc}
+                                  rows={2}
+                                  placeholder="מה זה כולל, למי זה מתאים"
+                                  onChange={(v) => listSet("services", i, { desc: v })}
+                                  mic={canSpeak}
+                                />
+                                {a.services.length > 1 && (
+                                  <Del label="הסרת השירות" onClick={() => listDel("services", i)} />
+                                )}
+                              </div>
+                            ))}
+                          </div>
+                          {a.services.length < 30 && (
+                            <button
+                              className="bf-add"
+                              onClick={() =>
+                                set("services", [...a.services, { name: "", desc: "", price: "" }])
+                              }
+                            >
+                              הוספת שירות
+                            </button>
+                          )}
+                          <p className="bf-small" style={{ margin: "-12px 0 22px" }}>
+                            מחיר לא חובה. אפשר גם "החל מ-" או "לפי הצעת מחיר".
+                          </p>
+                        </Fq>
+
+                        <Fq k="faq" optional>
+                          <div className="bf-group">
+                            {a.faq.map((f, i) => (
+                              <div className="bf-item" key={i}>
+                                <input
+                                  className="bf-in"
+                                  value={f.q}
+                                  placeholder="למשל: כמה זמן לוקחת עבודה?"
+                                  aria-label={`שאלה ${i + 1}`}
+                                  enterKeyHint="next"
+                                  onChange={(e) => listSet("faq", i, { q: e.target.value })}
+                                />
+                                {f.q.trim() && (
+                                  <Area
+                                    value={f.a}
+                                    rows={1}
+                                    placeholder="התשובה בקצרה"
+                                    onChange={(v) => listSet("faq", i, { a: v })}
+                                    mic={canSpeak}
+                                  />
+                                )}
+                                {a.faq.length > 1 && (
+                                  <Del label="הסרת השאלה" onClick={() => listDel("faq", i)} />
+                                )}
+                              </div>
+                            ))}
+                          </div>
+                          {a.faq.length < 30 && (
+                            <button
+                              className="bf-add"
+                              onClick={() => set("faq", [...a.faq, { q: "", a: "" }])}
+                            >
+                              הוספת שאלה
+                            </button>
+                          )}
+                        </Fq>
+                      </>
+                    )}
+
+                    {S.k === "look" && (
+                      <>
+                        <Fq k="logo" optional>
+                          {logo ? (
+                            <div className="bf-logo">
+                              <div className="bf-logo-img">
+                                {logo.thumb ? <img src={logo.thumb} alt="הלוגו" /> : null}
+                              </div>
+                              <div className="bf-logo-side">
+                                <span className="bf-logo-name">{logo.name}</span>
+                                <FileState f={logo} onRetry={() => retry(logo)} />
+                                <label className="bf-link">
+                                  החלפה
+                                  <input
+                                    type="file"
+                                    hidden
+                                    accept="image/*,.svg,.pdf,.ai,.eps"
+                                    onChange={(e) =>
+                                      e.target.files?.[0] && addLogo(e.target.files[0])
+                                    }
+                                  />
+                                </label>
+                              </div>
+                            </div>
+                          ) : (
+                            <>
+                              <Drop
+                                accept="image/*,.svg,.pdf,.ai,.eps"
+                                onFiles={(f) => f[0] && addLogo(f[0])}
+                                title="העלאת לוגו"
+                                sub="PNG, SVG, JPG או PDF. עדיף הקובץ המקורי מהמעצב"
+                              />
+                              <DriveLink
+                                label="הלוגו בגוגל דרייב? הדביקו קישור"
+                                onImport={(u) => importDrive(u, "logo")}
+                              />
+                            </>
+                          )}
+                        </Fq>
+
+                        <Fq k="colors">
+                          <div className="bf-seg" role="radiogroup" aria-label="צבעים">
+                            {(
+                              [
+                                ["logo", "מהלוגו"],
+                                ["custom", "אבחר בעצמי"],
+                                ["you", "תבחרו אתם"],
+                              ] as const
+                            ).map(([v, l]) => (
+                              <button
+                                key={v}
+                                role="radio"
+                                aria-checked={a.colorMode === v}
+                                className={a.colorMode === v ? "on" : ""}
+                                onClick={() =>
+                                  setA((x) => ({
+                                    ...x,
+                                    colorMode: v,
+                                    colors:
+                                      v === "logo"
+                                        ? palette.length
+                                          ? palette
+                                          : x.colors
+                                        : v === "custom"
+                                          ? x.colors.length
+                                            ? x.colors
+                                            : palette
+                                          : x.colors,
+                                  }))
+                                }
+                              >
+                                {l}
+                              </button>
+                            ))}
+                          </div>
+                          {a.colorMode === "logo" &&
+                            (palette.length ? (
+                              <>
+                                <div className="bf-sws">
+                                  {palette.map((c) => {
+                                    const on = a.colors.includes(c);
+                                    return (
+                                      <button
+                                        key={c}
+                                        className="bf-sw"
+                                        aria-pressed={on}
+                                        onClick={() =>
+                                          set(
+                                            "colors",
+                                            on ? a.colors.filter((x) => x !== c) : [...a.colors, c],
+                                          )
+                                        }
+                                      >
+                                        <span className="bf-sw-c" style={{ background: c }} />
+                                        <span dir="ltr">{c}</span>
+                                      </button>
+                                    );
+                                  })}
+                                </div>
+                                <p className="bf-small">
+                                  הצבעים שמצאנו בלוגו. לחיצה על צבע מוציאה אותו.
+                                </p>
+                              </>
+                            ) : (
+                              <p className="bf-small">
+                                {logo
+                                  ? "לא הצלחנו לקרוא צבעים מהקובץ הזה. אפשר לבחור בעצמכם או להשאיר לנו."
+                                  : "אחרי שתעלו לוגו, הצבעים שלו יופיעו כאן."}
+                              </p>
+                            ))}
+                          {a.colorMode === "custom" && (
+                            <div className="bf-sws">
+                              {a.colors.map((c, i) => (
+                                <div key={i} className="bf-sw">
+                                  <label className="bf-sw-c" style={{ background: c }}>
+                                    <input
+                                      type="color"
+                                      value={c}
+                                      aria-label={`צבע ${i + 1}`}
+                                      onChange={(e) =>
+                                        set(
+                                          "colors",
+                                          a.colors.map((x, j) => (j === i ? e.target.value : x)),
+                                        )
+                                      }
+                                    />
+                                  </label>
+                                  <button
+                                    className="bf-sw-x"
+                                    onClick={() =>
+                                      set(
+                                        "colors",
+                                        a.colors.filter((_, j) => j !== i),
+                                      )
+                                    }
+                                  >
+                                    הסרה
+                                  </button>
+                                </div>
+                              ))}
+                              {a.colors.length < 6 && (
+                                <button
+                                  className="bf-sw-add"
+                                  aria-label="הוספת צבע"
+                                  onClick={() => set("colors", [...a.colors, "#3a5bd9"])}
+                                >
+                                  +
+                                </button>
+                              )}
+                            </div>
+                          )}
+                          {a.colorMode === "you" && (
+                            <p className="bf-small">נציע לכם צבעים שמתאימים לתחום ולסגנון.</p>
+                          )}
+                        </Fq>
+
+                        <Fq k="tone">
+                          <div className="bf-styles">
+                            {F.options("tone").map((v) => {
+                              const on = a.tone === v;
+                              const d = TONES.find((t) => t.v === v)?.d;
+                              return (
+                                <button
+                                  key={v}
+                                  className={`bf-style bf-tone ${on ? "on" : ""}`}
+                                  aria-pressed={on}
+                                  onClick={() => set("tone", on ? "" : v)}
+                                >
+                                  <span>
+                                    <b>{v}</b>
+                                    {d && <small>{d}</small>}
+                                  </span>
+                                </button>
+                              );
+                            })}
+                          </div>
+                        </Fq>
+                        <Fq k="styleNote" optional>
+                          {F.store ? (
+                            <Area
+                              value={a.styleNote}
+                              onChange={(v) => set("styleNote", v)}
+                              rows={3}
+                              mic={canSpeak}
+                              qid="look_styleNote"
+                              placeholder="למשל: נקי ובהיר, תחושה של בוטיק"
+                            />
+                          ) : (
+                            <Text
+                              value={a.styleNote}
+                              onChange={(v) => set("styleNote", v)}
+                              placeholder="למשל: לא אוהב ורוד, רוצה שירגיש כמו בוטיק"
+                            />
+                          )}
+                        </Fq>
+                      </>
+                    )}
+
+                    {S.k === "inspo" && (
+                      <>
+                        <Fq k="sites" optional>
+                          <div className="bf-group">
+                            {a.sites.map((s, i) => (
+                              <div className="bf-item" key={i}>
+                                <input
+                                  className="bf-in"
+                                  dir="ltr"
+                                  inputMode="url"
+                                  enterKeyHint="next"
+                                  autoCapitalize="none"
+                                  value={s.url}
+                                  placeholder="www.example.co.il"
+                                  aria-label={`אתר ${i + 1}`}
+                                  onChange={(e) => listSet("sites", i, { url: e.target.value })}
+                                />
+                                <input
+                                  className="bf-in"
+                                  value={s.note}
+                                  enterKeyHint="next"
+                                  placeholder="מה אהבתם בו?"
+                                  onChange={(e) => listSet("sites", i, { note: e.target.value })}
+                                />
+                                {a.sites.length > 1 && (
+                                  <Del label="הסרת האתר" onClick={() => listDel("sites", i)} />
+                                )}
+                              </div>
+                            ))}
+                          </div>
+                          {a.sites.length < 6 && (
+                            <button
+                              className="bf-add"
+                              onClick={() => set("sites", [...a.sites, { url: "", note: "" }])}
+                            >
+                              הוספת אתר
+                            </button>
+                          )}
+                        </Fq>
+                        <Fq k="competitors" optional>
+                          <Text
+                            value={a.competitors}
+                            onChange={(v) => set("competitors", v)}
+                            placeholder="למשל: גינות הדר, www.example.co.il"
+                          />
+                        </Fq>
+                        <Fq k="avoid" optional>
+                          <Text
+                            value={a.avoid}
+                            onChange={(v) => set("avoid", v)}
+                            placeholder="למשל: אתר עמוס, צבעים כהים"
+                          />
+                        </Fq>
+                      </>
+                    )}
+
+                    {S.k === "photos" && (
+                      <>
+                        <Fq k="photos" bare>
+                          <Drop
+                            multiple
+                            accept="image/*"
+                            onFiles={(f) => addPhotos(f)}
+                            title={F.label("photos")}
+                            sub="אפשר לבחור כמה בבת אחת. התמונות מוקטנות אוטומטית"
+                          />
+                          <FilesBtn onFiles={(f) => addPhotos(f)} />
+                          <DriveLink
+                            label="או הדביקו קישור לתיקייה בגוגל דרייב"
+                            onImport={(u) => importDrive(u, "image")}
+                          />
+                          <Thumbs list={photos} retry={retry} remove={removeFile} />
+                          <label className="bf-check-row">
+                            <input
+                              type="checkbox"
+                              checked={a.noPhotos}
+                              onChange={(e) => set("noPhotos", e.target.checked)}
+                            />
+                            <span>אין לי תמונות כרגע. תשתמשו בתמונות מקצועיות שמתאימות לתחום.</span>
+                          </label>
+                        </Fq>
+                        <Fq k="photosLink" optional>
+                          <Text
+                            value={a.photosLink}
+                            onChange={(v) => set("photosLink", v)}
+                            check={checkUrl}
+                            placeholder="https://"
+                            ltr
+                            inputMode="url"
+                          />
+                        </Fq>
+                      </>
+                    )}
+
+                    {S.k === "reviews" && (
+                      <>
+                        <Fq k="testimonials" bare>
+                          <div className="bf-group">
+                            {a.testimonials.map((t, i) => (
+                              <div className="bf-item" key={i}>
+                                <Area
+                                  value={t.text}
+                                  rows={3}
+                                  placeholder="מה הלקוח אמר עליכם"
+                                  onChange={(v) => listSet("testimonials", i, { text: v })}
+                                />
+                                <input
+                                  className="bf-in"
+                                  value={t.name}
+                                  enterKeyHint="next"
+                                  placeholder="שם הלקוח, ואם רוצים גם תפקיד"
+                                  onChange={(e) =>
+                                    listSet("testimonials", i, { name: e.target.value })
+                                  }
+                                />
+                                {a.testimonials.length > 1 && (
+                                  <Del
+                                    label="הסרת ההמלצה"
+                                    onClick={() => listDel("testimonials", i)}
+                                  />
+                                )}
+                              </div>
+                            ))}
+                          </div>
+                          {a.testimonials.length < 30 && (
+                            <button
+                              className="bf-add"
+                              onClick={() =>
+                                set("testimonials", [...a.testimonials, { name: "", text: "" }])
+                              }
+                            >
+                              הוספת המלצה
+                            </button>
+                          )}
+                        </Fq>
+                        <Fq k="reviewShots" optional>
+                          <Drop
+                            multiple
+                            accept="image/*"
+                            onFiles={(f) => addPhotos(f, "review")}
+                            title="העלאת צילומי מסך"
+                            sub="אפשר כמה בבת אחת"
+                          />
+                          <FilesBtn onFiles={(f) => addPhotos(f, "review")} />
+                          <Thumbs list={shots} retry={retry} remove={removeFile} />
+                        </Fq>
+                        <Fq k="reviewsLink" optional>
+                          <Text
+                            value={a.reviewsLink}
+                            onChange={(v) => set("reviewsLink", v)}
+                            check={checkUrl}
+                            placeholder="https://"
+                            ltr
+                            inputMode="url"
+                          />
+                        </Fq>
+                      </>
+                    )}
+
+                    {S.k === "contact" && (
+                      <>
+                        <div className="bf-two">
+                          <Fq k="phone">
+                            <Text
+                              value={a.phone}
+                              onChange={(v) => set("phone", v)}
+                              check={checkPhone}
+                              type="tel"
+                              ltr
+                              autoComplete="tel"
+                            />
+                          </Fq>
+                          <Fq k="email">
+                            <Text
+                              value={a.email}
+                              onChange={(v) => set("email", v)}
+                              check={checkEmail}
+                              type="email"
+                              ltr
+                              autoComplete="email"
+                            />
+                          </Fq>
+                        </div>
+                        {F.on("whatsapp") && (
+                          <>
+                            {F.on("phone") && (
+                              <label className="bf-check-row bf-check-tight">
+                                <input
+                                  type="checkbox"
+                                  checked={a.whatsappSame}
+                                  onChange={(e) => set("whatsappSame", e.target.checked)}
+                                />
+                                <span>הוואטסאפ באותו מספר</span>
+                              </label>
+                            )}
+                            {(!a.whatsappSame || !F.on("phone")) && (
+                              <Fq k="whatsapp">
+                                <Text
+                                  value={a.whatsapp}
+                                  onChange={(v) => set("whatsapp", v)}
+                                  check={checkPhone}
+                                  type="tel"
+                                  ltr
+                                />
+                              </Fq>
+                            )}
+                          </>
                         )}
-                      </Fq>
-                      <Fq k="notes" optional>
-                        <Area
-                          value={a.notes}
-                          onChange={(v) => set("notes", v)}
-                          rows={2}
-                          placeholder="מבצעים, עונתיות, דברים שחשוב להדגיש"
-                          mic={canSpeak}
-                        />
-                      </Fq>
-                    </>
-                  )}
+                        <Fq k="address" optional>
+                          <Text
+                            value={a.address}
+                            onChange={(v) => set("address", v)}
+                            autoComplete="street-address"
+                          />
+                        </Fq>
+                        <Fq k="hours" optional>
+                          <Text
+                            value={a.hours}
+                            onChange={(v) => set("hours", v)}
+                            placeholder="א׳–ה׳ 9:00–18:00"
+                          />
+                        </Fq>
+                        <Fq k="social" optional>
+                          <Area
+                            value={a.social}
+                            onChange={(v) => set("social", v)}
+                            rows={2}
+                            placeholder={"אינסטגרם: @...\nפייסבוק: ..."}
+                          />
+                        </Fq>
+                        <Fq k="domain">
+                          <div className="bf-seg" role="radiogroup" aria-label="דומיין">
+                            {(
+                              [
+                                ["have", "יש לי"],
+                                ["need", "אין לי עדיין"],
+                              ] as const
+                            ).map(([v, l]) => (
+                              <button
+                                key={v}
+                                role="radio"
+                                aria-checked={a.domainMode === v}
+                                className={a.domainMode === v ? "on" : ""}
+                                onClick={() => set("domainMode", a.domainMode === v ? "" : v)}
+                              >
+                                {l}
+                              </button>
+                            ))}
+                          </div>
+                          {a.domainMode === "have" && (
+                            <Text
+                              value={a.domain}
+                              onChange={(v) => set("domain", v)}
+                              check={checkUrl}
+                              placeholder="www.example.co.il"
+                              ltr
+                              inputMode="url"
+                            />
+                          )}
+                          {a.domainMode === "need" && (
+                            <p className="bf-small">נעזור לבחור ולרכוש דומיין שמתאים לעסק.</p>
+                          )}
+                        </Fq>
+                        <Fq k="notes" optional>
+                          <Area
+                            value={a.notes}
+                            onChange={(v) => set("notes", v)}
+                            rows={2}
+                            placeholder="מבצעים, עונתיות, דברים שחשוב להדגיש"
+                            mic={canSpeak}
+                          />
+                        </Fq>
+                      </>
+                    )}
 
-                  {F.custom(S.k as StepKey).map((q) => (
-                    <CustomField
-                      key={q.id}
-                      q={q}
-                      value={a.custom.find((c) => c.id === q.id)?.value}
-                      onChange={(v) => setCustom(q, v)}
-                      mic={canSpeak}
-                    />
-                  ))}
-                </div>
-              </>
-            )}
-          </div>
+                    {F.custom(S.k as StepKey).map((q) => (
+                      <CustomField
+                        key={q.id}
+                        q={q}
+                        value={a.custom.find((c) => c.id === q.id)?.value}
+                        onChange={(v) => setCustom(q, v)}
+                        mic={canSpeak}
+                      />
+                    ))}
+                  </div>
+                </>
+              )}
+            </div>
 
-          <nav className="bf-nav">
-            {isReview ? (
-              <button
-                className="bf-btn"
-                disabled={sending || queued}
-                onClick={() => (uploading ? setQueued(true) : void submit())}
-              >
-                {sending ? "שולח…" : queued ? `שולח אחרי ההעלאה (${uploading})…` : "שליחת התשובות"}
-              </button>
-            ) : fromReview ? (
-              <button className="bf-btn" onClick={() => go(REVIEW)}>
-                חזרה לסיכום
-              </button>
-            ) : (
-              <button className="bf-btn" onClick={() => go(step + 1)}>
-                {step === 0 ? "התחלה" : step === LAST ? "לסיכום ושליחה" : "המשך"}
-              </button>
-            )}
-            {step > 0 && !fromReview && (
-              <button className="bf-back" onClick={() => go(step - 1)}>
-                חזרה
-              </button>
-            )}
-          </nav>
-          {sendErr && <p className="bf-err">{sendErr}</p>}
-        </main>
-      </div>
+            <nav className="bf-nav">
+              {isReview ? (
+                <button
+                  className="bf-btn"
+                  disabled={sending || queued}
+                  onClick={() => (uploading ? setQueued(true) : void submit())}
+                >
+                  {sending
+                    ? "שולח…"
+                    : queued
+                      ? `שולח אחרי ההעלאה (${uploading})…`
+                      : "שליחת התשובות"}
+                </button>
+              ) : fromReview ? (
+                <button className="bf-btn" onClick={() => go(REVIEW)}>
+                  חזרה לסיכום
+                </button>
+              ) : (
+                <button className="bf-btn" onClick={() => go(step + 1)}>
+                  {step === 0 ? "התחלה" : step === LAST ? "לסיכום ושליחה" : "המשך"}
+                </button>
+              )}
+              {F.store && step > 0 && step < LAST && !fromReview && (
+                <button className="bf-skip" onClick={() => go(step + 1)}>
+                  דלגו על השלב
+                </button>
+              )}
+              {step > 0 && !fromReview && (
+                <button className="bf-back" onClick={() => go(step - 1)}>
+                  חזרה
+                </button>
+              )}
+            </nav>
+            {sendErr && <p className="bf-err">{sendErr}</p>}
+          </main>
+        </div>
+      </StoreCtx.Provider>
     </FormCtx.Provider>
   );
 }
@@ -1750,6 +1895,74 @@ function Review({
 }
 
 /* ---------------- small pieces ---------------- */
+function DocList({
+  list,
+  retry,
+  remove,
+}: {
+  list: UFile[];
+  retry: (f: UFile) => void;
+  remove: (key: string) => void;
+}) {
+  if (!list.length) return null;
+  return (
+    <ul className="bf-docs">
+      {list.map((f) => (
+        <li key={f.key} className={f.status}>
+          <span className="bf-doc-n">{f.name}</span>
+          <span className="bf-doc-s">
+            {f.status === "up" ? `${Math.round(f.prog * 100)}%` : f.status === "err" ? "" : "הועלה"}
+          </span>
+          {f.status === "err" && (
+            <button className="bf-link" onClick={() => retry(f)}>
+              נכשל, שוב
+            </button>
+          )}
+          <button className="bf-x" aria-label="הסרה" onClick={() => remove(f.key)}>
+            ×
+          </button>
+        </li>
+      ))}
+    </ul>
+  );
+}
+
+/** the saved voice recordings of one question (store questionnaire) */
+function AudioList({ q }: { q: string }) {
+  const st = React.useContext(StoreCtx);
+  const list = (st?.files || []).filter((f) => f.q === q && f.kind === "audio");
+  if (!st || !list.length) return null;
+  return (
+    <ul className="bf-docs bf-rec-list">
+      {list.map((f, i) => (
+        <AudioRow key={f.key} f={f} n={i + 1} st={st} />
+      ))}
+    </ul>
+  );
+}
+function AudioRow({ f, n, st }: { f: UFile; n: number; st: StoreApi }) {
+  const blob = st.blob(f.key);
+  const url = React.useMemo(() => (blob ? URL.createObjectURL(blob) : ""), [blob]);
+  React.useEffect(() => () => (url ? URL.revokeObjectURL(url) : undefined), [url]);
+  return (
+    <li className={f.status}>
+      <span className="bf-doc-n">הקלטה {n}</span>
+      {url ? <audio controls preload="none" src={url} /> : <span className="bf-doc-s">נשמרה</span>}
+      <span className="bf-doc-s">
+        {f.status === "up" ? `${Math.round(f.prog * 100)}%` : f.status === "err" ? "" : "נשמרה"}
+      </span>
+      {f.status === "err" && (
+        <button className="bf-link" onClick={() => st.retry(f)}>
+          נכשל, שוב
+        </button>
+      )}
+      <button className="bf-x" aria-label="מחיקת ההקלטה" onClick={() => st.remove(f.key)}>
+        ×
+      </button>
+    </li>
+  );
+}
+
 function Thumbs({
   list,
   retry,
@@ -1808,11 +2021,14 @@ function Thumbs({
 function Q({
   label,
   hint,
+  help,
   optional,
   children,
 }: {
   label: string;
   hint?: string;
+  /** a short explanation that opens on tap ("what is a clearing company?") */
+  help?: string;
   optional?: boolean | string;
   children: React.ReactNode;
 }) {
@@ -1830,6 +2046,12 @@ function Q({
         {optional && <em>{typeof optional === "string" ? optional : "לא חובה"}</em>}
         {hint && <small>{hint}</small>}
       </label>
+      {help && (
+        <details className="bf-help">
+          <summary>מה זה אומר?</summary>
+          <p>{help}</p>
+        </details>
+      )}
       <QLabel.Provider value={id}>{children}</QLabel.Provider>
     </div>
   );
@@ -1883,12 +2105,41 @@ function CustomField({
 }) {
   const text = typeof value === "string" ? value : "";
   const list = Array.isArray(value) ? value : [];
+  const st = React.useContext(StoreCtx);
+  const mine = (st?.files || []).filter((f) => f.q === q.id && f.kind !== "audio");
   return (
-    <Q label={q.label} hint={q.hint}>
+    <Q label={q.label} hint={q.hint} help={q.help}>
       {q.type === "text" ? (
         <Text value={text} onChange={onChange} />
       ) : q.type === "long" ? (
-        <Area value={text} onChange={onChange} rows={3} mic={mic} />
+        <Area value={text} onChange={onChange} rows={3} mic={mic} qid={q.id} />
+      ) : q.type === "docs" && st ? (
+        <>
+          <Drop
+            multiple
+            accept={DOC_ACCEPT}
+            onFiles={(f) => st.addDocs(f, q.id)}
+            title="העלאת קובץ"
+            sub="אקסל, PDF, וורד או טקסט"
+          />
+          <DocList list={mine} retry={st.retry} remove={st.remove} />
+        </>
+      ) : q.type === "photos" && st ? (
+        <>
+          <Drop
+            multiple
+            accept="image/*"
+            onFiles={(f) => st.addPhotos(f, q.id)}
+            title="בחירת תמונות"
+            sub="אפשר כמה בבת אחת. התמונות מוקטנות אוטומטית"
+          />
+          <FilesBtn onFiles={(f) => st.addPhotos(f, q.id)} />
+          <DriveLink
+            label="או הדביקו קישור לתיקייה בגוגל דרייב"
+            onImport={(u) => st.importDrive(u, q.id)}
+          />
+          <Thumbs list={mine} retry={st.retry} remove={st.remove} />
+        </>
       ) : q.type === "yesno" ? (
         <Chips
           options={["כן", "לא"]}
@@ -1969,16 +2220,21 @@ function Area({
   rows = 3,
   placeholder,
   mic,
+  qid,
 }: {
   value: string;
   onChange: (v: string) => void;
   rows?: number;
   placeholder?: string;
   mic?: boolean;
+  /** store questionnaire: also keep the voice recording, filed under this question */
+  qid?: string;
 }) {
   const ref = React.useRef<HTMLTextAreaElement>(null);
   const labelled = React.useContext(QLabel);
-  const [rec, setRec] = React.useState<Rec | null>(null);
+  const store = React.useContext(StoreCtx);
+  const keep = !!(store?.on && qid);
+  const [rec, setRec] = React.useState<{ stop: () => void } | null>(null);
   const [live, setLive] = React.useState("");
   const latest = React.useRef(value);
   latest.current = value;
@@ -1990,39 +2246,99 @@ function Area({
   }, [value, live]);
   React.useEffect(() => () => rec?.stop(), [rec]);
 
-  const toggle = () => {
+  const toggle = async () => {
     if (rec) return rec.stop();
     const C = speechCtor();
-    if (!C) return;
-    const r = new C();
-    r.lang = "he-IL";
-    r.continuous = true;
-    r.interimResults = true;
-    r.onresult = (e) => {
-      let interim = "";
-      for (let i = e.resultIndex; i < e.results.length; i++) {
-        const res = e.results[i];
-        const t = res[0].transcript.trim();
-        if (!t) continue;
-        if (res.isFinal) {
-          const cur = latest.current;
-          const next = cur + (cur && !/\s$/.test(cur) ? " " : "") + t;
-          latest.current = next;
-          onChange(next);
-        } else interim += t + " ";
+    let mr: MediaRecorder | null = null;
+    let stream: MediaStream | null = null;
+    const chunks: BlobPart[] = [];
+    // the recording itself (kept next to the text). If the phone can't do both at once, we still keep the audio
+    if (keep && canRecordAudio()) {
+      try {
+        stream = await navigator.mediaDevices.getUserMedia({ audio: true });
+        const mime = audioMime();
+        const m = new MediaRecorder(stream, mime ? { mimeType: mime } : undefined);
+        const s0 = stream;
+        m.ondataavailable = (e) => e.data.size && chunks.push(e.data);
+        m.onstop = () => {
+          s0.getTracks().forEach((t) => t.stop());
+          if (chunks.length)
+            store!.addAudio(qid!, new Blob(chunks, { type: m.mimeType || mime || "audio/webm" }));
+        };
+        m.start(1000);
+        mr = m;
+      } catch {
+        stream?.getTracks().forEach((t) => t.stop());
+        mr = null;
       }
-      setLive(interim.trim());
-    };
-    r.onend = r.onerror = () => {
+    }
+    let sr: Rec | null = null;
+    let stopped = false;
+    let broken = false;
+    const end = () => {
+      stopped = true;
       setRec(null);
       setLive("");
     };
-    try {
-      r.start();
-      setRec(r);
-    } catch {
-      /* mic blocked */
+    if (C) {
+      const r = new C();
+      r.lang = "he-IL";
+      r.continuous = true;
+      r.interimResults = true;
+      r.onresult = (e) => {
+        let interim = "";
+        for (let i = e.resultIndex; i < e.results.length; i++) {
+          const res = e.results[i];
+          const t = res[0].transcript.trim();
+          if (!t) continue;
+          if (res.isFinal) {
+            const cur = latest.current;
+            const next = cur + (cur && !/\s$/.test(cur) ? " " : "") + t;
+            latest.current = next;
+            onChange(next);
+          } else interim += t + " ";
+        }
+        setLive(interim.trim());
+      };
+      r.onerror = () => {
+        broken = true;
+      };
+      r.onend = () => {
+        setLive("");
+        // the browser ends listening after a pause: carry on while the recording runs
+        if (!stopped && !broken && mr && mr.state === "recording") {
+          try {
+            r.start();
+            return;
+          } catch {
+            /* fall through */
+          }
+        }
+        if (!mr || mr.state !== "recording") end();
+      };
+      try {
+        r.start();
+        sr = r;
+      } catch {
+        /* mic blocked for speech */
+      }
     }
+    if (!sr && !mr) return;
+    const cap = mr ? setTimeout(() => ctl.stop(), 10 * 60_000) : 0;
+    const ctl = {
+      stop: () => {
+        clearTimeout(cap);
+        stopped = true;
+        try {
+          sr?.stop();
+        } catch {
+          /* already stopped */
+        }
+        if (mr && mr.state !== "inactive") mr.stop();
+        end();
+      },
+    };
+    setRec(ctl);
   };
 
   return (
@@ -2043,7 +2359,7 @@ function Area({
           className={`bf-mic ${rec ? "on" : ""}`}
           aria-label={rec ? "עצירת ההקלטה" : "הקלטה במקום הקלדה"}
           aria-pressed={!!rec}
-          onClick={toggle}
+          onClick={() => void toggle()}
         >
           {rec ? (
             <svg viewBox="0 0 24 24" width="16" height="16" aria-hidden>
@@ -2062,7 +2378,14 @@ function Area({
           )}
         </button>
       )}
-      {rec && <span className="bf-mic-tip">מקשיב… דברו חופשי, לחיצה לעצירה</span>}
+      {rec && (
+        <span className="bf-mic-tip">
+          {keep
+            ? "מקליט… דברו חופשי. ההקלטה והטקסט נשמרים. לחיצה לעצירה"
+            : "מקשיב… דברו חופשי, לחיצה לעצירה"}
+        </span>
+      )}
+      {keep && qid && <AudioList q={qid} />}
     </div>
   );
 }

@@ -1,6 +1,7 @@
 import { createFileRoute } from "@tanstack/react-router";
 import { cleanAnswers } from "@/components/focus/briefcore";
 import { cleanForm } from "@/components/focus/briefform";
+import { STORE_FORM } from "@/components/focus/storeform";
 import {
   dispositionName,
   MIME,
@@ -14,7 +15,7 @@ import {
  * Website brief (questionnaire) — the public side of /b/<id>.
  *
  *   GET  ?b=<id>                         → { client, business, owner, status, answers?, form, draft }
- *   POST ?b=<id>&op=upload&kind=logo|image|review&name=…   (raw file body) → { path }
+ *   POST ?b=<id>&op=upload&kind=logo|image|review|doc&name=…   (raw file body) → { path }
  *   POST ?b=<id>&op=submit  { answers, files }      → lands in grow_events (kind "brief")
  *   POST ?b=<id>&op=draft   { answers, files, step } → saved so the client can continue on another device
  *   POST ?b=<id>&op=drive-list { url }               → images in a shared Google Drive folder / file
@@ -34,6 +35,18 @@ const MAX_FILE = 25 * 1024 * 1024;
 const MAX_FILES = 80;
 const LOGO_EXT = ["png", "jpg", "jpeg", "svg", "webp", "gif", "pdf", "ai", "eps", "psd", "heic"];
 const IMG_EXT = ["png", "jpg", "jpeg", "webp", "gif", "heic", "heif", "avif"];
+/** price lists and product sheets (online-store questionnaire) */
+const DOC_EXT = ["xlsx", "xls", "csv", "pdf", "doc", "docx", "txt", "numbers", "pages", "zip"];
+/** the client's voice recordings (online-store questionnaire) */
+const AUDIO_EXT = ["webm", "m4a", "mp4", "ogg", "oga", "wav", "mp3", "aac"];
+const KINDS = ["logo", "image", "review", "doc", "audio"] as const;
+type FileKind = (typeof KINDS)[number];
+const kindOf = (v: unknown): FileKind =>
+  KINDS.includes(v as FileKind) ? (v as FileKind) : "image";
+const extsOf = (k: FileKind) =>
+  k === "logo" ? LOGO_EXT : k === "doc" ? DOC_EXT : k === "audio" ? AUDIO_EXT : IMG_EXT;
+/** the question a file belongs to (custom question id) */
+const qOf = (v: unknown) => (typeof v === "string" && /^[\w-]{1,60}$/.test(v) ? v : undefined);
 
 const json = (body: unknown, status = 200) =>
   new Response(JSON.stringify(body), {
@@ -52,6 +65,7 @@ interface Owner {
   userId: string;
   ownerName: string;
   form: unknown;
+  formStore: unknown;
   brief: Record<string, unknown>;
 }
 
@@ -59,7 +73,9 @@ interface Owner {
 async function findOwner(sb: Admin, id: string): Promise<Owner | null> {
   const { data, error } = await sb
     .from("focus_state")
-    .select("user_id, briefs:data->briefs, form:data->briefForm, owner:data->settings->>ownerName")
+    .select(
+      "user_id, briefs:data->briefs, form:data->briefForm, formStore:data->briefFormStore, owner:data->settings->>ownerName",
+    )
     .filter("data->briefs", "cs", JSON.stringify([{ id }]))
     .limit(1);
   if (error || !data?.length) return null;
@@ -68,7 +84,13 @@ async function findOwner(sb: Admin, id: string): Promise<Owner | null> {
     (b: Record<string, unknown>) => b?.id === id,
   );
   if (!brief) return null;
-  return { userId: row.user_id, ownerName: row.owner || "", form: row.form, brief };
+  return {
+    userId: row.user_id,
+    ownerName: row.owner || "",
+    form: row.form,
+    formStore: row.formStore,
+    brief,
+  };
 }
 
 let bucketReady = false;
@@ -167,8 +189,19 @@ export const Route = createFileRoute("/api/brief")({
         } catch {
           /* no draft yet */
         }
+        const store = o.brief.kind === "store";
         return json({
-          form: cleanForm(o.form),
+          kind: store ? "store" : "site",
+          form: store
+            ? {
+                ...cleanForm(
+                  o.formStore && Object.keys(o.formStore as object).length
+                    ? o.formStore
+                    : STORE_FORM,
+                ),
+                kind: "store",
+              }
+            : cleanForm(o.form),
           draft,
           client: o.brief.client ?? "",
           business: o.brief.business ?? "",
@@ -211,7 +244,7 @@ export const Route = createFileRoute("/api/brief")({
           const bid = String(body.b ?? "");
           if (!validId(bid)) return json({ error: "bad id" }, 400);
           const all: string[] = [];
-          for (const kind of ["logo", "image", "review"]) {
+          for (const kind of KINDS) {
             const { data } = await sb.storage
               .from(BUCKET)
               .list(`${uid}/${bid}/${kind}`, { limit: 200 });
@@ -229,12 +262,10 @@ export const Route = createFileRoute("/api/brief")({
         if (!o) return json({ error: "הקישור כבר לא פעיל" }, 404);
 
         if (op === "upload") {
-          const k = q.get("kind");
-          const kind = k === "logo" ? "logo" : k === "review" ? "review" : "image";
+          const kind = kindOf(q.get("kind"));
           const name = (q.get("name") || "file").slice(0, 120);
           const ext = extOf(name);
-          if (!(kind === "logo" ? LOGO_EXT : IMG_EXT).includes(ext))
-            return json({ error: "סוג קובץ לא נתמך" }, 415);
+          if (!extsOf(kind).includes(ext)) return json({ error: "סוג קובץ לא נתמך" }, 415);
           const len = Number(request.headers.get("content-length") || 0);
           if (len > MAX_FILE) return json({ error: "הקובץ גדול מדי (עד 25MB)" }, 413);
           const buf = new Uint8Array(await request.arrayBuffer());
@@ -277,10 +308,11 @@ export const Route = createFileRoute("/api/brief")({
               .map((f: Record<string, unknown>) => ({
                 path: String(f.path),
                 name: String(f.name ?? "file").slice(0, 120),
-                kind: f.kind === "logo" ? "logo" : f.kind === "review" ? "review" : "image",
+                kind: kindOf(f.kind),
                 size: Number(f.size) || 0,
                 type: String(f.type ?? "").slice(0, 60),
                 drive: typeof f.drive === "string" ? f.drive.slice(0, 80) : undefined,
+                q: qOf(f.q),
               })),
           };
           await ensureBucket(sb);
@@ -383,9 +415,10 @@ export const Route = createFileRoute("/api/brief")({
             .map((f: Record<string, unknown>) => ({
               path: String(f.path),
               name: String(f.name ?? "file").slice(0, 120),
-              kind: f.kind === "logo" ? "logo" : f.kind === "review" ? "review" : "image",
+              kind: kindOf(f.kind),
               size: Number(f.size) || 0,
               type: String(f.type ?? "").slice(0, 60),
+              q: qOf(f.q),
             }));
           const { error } = await sb.from("grow_events").insert({
             user_id: o.userId,

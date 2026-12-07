@@ -7,9 +7,29 @@
 import { ACTIONS, DEADLINES, FEATURES, HIGHLIGHTS, PAGES, TONES } from "./briefcore";
 
 export type StepKey =
-  "biz" | "site" | "story" | "services" | "look" | "inspo" | "photos" | "reviews" | "contact";
+  | "biz"
+  | "site"
+  | "story"
+  | "services"
+  | "look"
+  | "inspo"
+  | "photos"
+  | "reviews"
+  | "contact"
+  // the online-store questionnaire only
+  | "catalog"
+  | "products"
+  | "orders";
 
-export const STEP_DEFS: { k: StepKey; t: string; h: string }[] = [
+export interface StepDef {
+  k: StepKey;
+  t: string;
+  h: string;
+  /** exists only in the online-store questionnaire */
+  only?: "store";
+}
+
+export const STEP_DEFS: StepDef[] = [
   { k: "biz", t: "העסק", h: "כמה מילים על מה שאתם עושים ולמי." },
   { k: "site", t: "האתר", h: "מה האתר צריך לעשות בשבילכם. מסמנים בלחיצה." },
   { k: "story", t: "אודות", h: "הבסיס לעמוד האודות. כתבו או הקליטו חופשי, אנחנו נלטש." },
@@ -27,6 +47,9 @@ export const STEP_DEFS: { k: StepKey; t: string; h: string }[] = [
     h: "מה לקוחות אומרים עליכם. המלצות אמיתיות הן אחד הדברים שהכי משפיעים באתר.",
   },
   { k: "contact", t: "פרטי התקשרות", h: "מה יופיע באתר כדי שלקוחות יוכלו לפנות אליכם." },
+  { k: "catalog", t: "הקטלוג", h: "איך החנות מסודרת.", only: "store" },
+  { k: "products", t: "המוצרים", h: "מה מוכרים, ואיך נקבל אותם.", only: "store" },
+  { k: "orders", t: "הזמנה ומשלוח", h: "מה קורה מהרגע שהלקוח לוחץ ״קנייה״.", only: "store" },
 ];
 
 export interface FieldDef {
@@ -148,13 +171,15 @@ export const FIELD_DEFS: FieldDef[] = [
   { k: "notes", step: "contact", label: "עוד משהו שחשוב שנדע?" },
 ];
 
-export type CustomType = "text" | "long" | "single" | "multi" | "yesno";
+export type CustomType = "text" | "long" | "single" | "multi" | "yesno" | "docs" | "photos";
 export const CUSTOM_TYPES: Record<CustomType, string> = {
   text: "תשובה קצרה",
-  long: "תשובה ארוכה",
+  long: "תשובה ארוכה (אפשר להקליט)",
   single: "בחירה אחת",
   multi: "בחירה מרובה",
   yesno: "כן / לא",
+  docs: "העלאת קבצים (מחירון, אקסל, PDF)",
+  photos: "העלאת תמונות",
 };
 
 export interface CustomQ {
@@ -163,10 +188,16 @@ export interface CustomQ {
   type: CustomType;
   label: string;
   hint?: string;
+  /** a longer explanation the client can open ("מה זה?") */
+  help?: string;
   options?: string[];
 }
 
 export interface BriefForm {
+  /** "store" = the online-store questionnaire (its own steps) */
+  kind?: "store";
+  /** the order of the steps (default: the order of STEP_DEFS) */
+  order?: StepKey[];
   /** the greeting in the intro bubble */
   intro?: string;
   steps?: Partial<Record<StepKey, { off?: boolean; title?: string; hint?: string }>>;
@@ -175,9 +206,13 @@ export interface BriefForm {
 }
 
 export const DEFAULT_INTRO = "מהתשובות שלכם נכתוב את הטקסטים, נבחר צבעים ונעצב את האתר.";
+export const DEFAULT_STORE_INTRO =
+  "מהתשובות שלכם נעצב את החנות, נארגן את המוצרים ונגדיר משלוחים ותשלום.";
 
 /* ---------------- reading the form ---------------- */
 export interface ResolvedForm {
+  /** the online-store questionnaire */
+  store: boolean;
   intro: string;
   steps: { k: StepKey; t: string; h: string }[];
   on: (k: string) => boolean;
@@ -193,14 +228,24 @@ export function resolveForm(f?: BriefForm | null): ResolvedForm {
   const form = f || {};
   const fields = form.fields || {};
   const custom = (form.custom || []).filter((q) => q.label.trim());
-  const stepOn = (k: StepKey) => !form.steps?.[k]?.off;
-  const steps = STEP_DEFS.filter((s) => stepOn(s.k)).map((s) => ({
-    k: s.k,
-    t: form.steps?.[s.k]?.title?.trim() || s.t,
-    h: form.steps?.[s.k]?.hint?.trim() || s.h,
-  }));
+  const store = form.kind === "store";
+  // store-only steps exist only in the store questionnaire
+  const stepOn = (k: StepKey) =>
+    !form.steps?.[k]?.off && (store || !STEP_DEFS.find((s) => s.k === k)?.only);
+  const rank = (k: StepKey) => {
+    const i = (form.order || []).indexOf(k);
+    return i < 0 ? 1000 + STEP_DEFS.findIndex((s) => s.k === k) : i;
+  };
+  const steps = STEP_DEFS.filter((s) => stepOn(s.k))
+    .sort((a, b) => rank(a.k) - rank(b.k))
+    .map((s) => ({
+      k: s.k,
+      t: form.steps?.[s.k]?.title?.trim() || s.t,
+      h: form.steps?.[s.k]?.hint?.trim() || s.h,
+    }));
   return {
-    intro: form.intro?.trim() || DEFAULT_INTRO,
+    store,
+    intro: form.intro?.trim() || (store ? DEFAULT_STORE_INTRO : DEFAULT_INTRO),
     steps,
     on: (k) => {
       const d = DEF.get(k);
@@ -229,6 +274,12 @@ export function cleanForm(raw: unknown): BriefForm {
           .map((x) => x.slice(0, 80))
       : undefined;
   const out: BriefForm = {};
+  if (r.kind === "store") out.kind = "store";
+  if (Array.isArray(r.order)) {
+    const keys = new Set(STEP_DEFS.map((s) => s.k));
+    const order = r.order.filter((k): k is StepKey => keys.has(k as StepKey));
+    if (order.length) out.order = [...new Set(order)];
+  }
   const intro = str(r.intro, 600);
   if (intro) out.intro = intro;
   const steps: BriefForm["steps"] = {};
@@ -280,6 +331,8 @@ export function cleanForm(raw: unknown): BriefForm {
       };
       const h = str(q.hint, 300);
       if (h) c.hint = h;
+      const help = str(q.help, 800);
+      if (help) c.help = help;
       const o = opts(q.options);
       if ((c.type === "single" || c.type === "multi") && o) c.options = o;
       return c;
@@ -289,4 +342,5 @@ export function cleanForm(raw: unknown): BriefForm {
 }
 
 /** is the form different from the built-in one (for the "reset" button) */
-export const isCustomized = (f?: BriefForm | null) => !!f && JSON.stringify(cleanForm(f)) !== "{}";
+export const isCustomized = (f?: BriefForm | null, base?: BriefForm) =>
+  !!f && JSON.stringify(cleanForm(f)) !== JSON.stringify(base ? cleanForm(base) : cleanForm({}));

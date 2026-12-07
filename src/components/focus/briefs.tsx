@@ -31,6 +31,7 @@ import {
 } from "./briefcore";
 import { WEBHOOK_BASE, useCloud } from "./cloud";
 import { actions, getState, useDB } from "./store";
+import { isCats, parseCats } from "./cats";
 import type { Brief, BriefAnswers, BriefFile } from "./types";
 import {
   Badge,
@@ -141,6 +142,11 @@ async function downloadZip(b: Brief) {
     const out: { name: string; data: Uint8Array }[] = [
       { name: "סיכום-אפיון.md", data: enc.encode(briefPrompt(b)) },
     ];
+    // category pictures are named after their category
+    const catByPath = new Map<string, string>();
+    for (const c of b.answers?.custom || [])
+      if (isCats(c.value))
+        for (const x of parseCats(c.value)) if (x.i && x.n) catByPath.set(x.i, x.n);
     let n = 0,
       failed = 0;
     for (const f of files) {
@@ -154,9 +160,11 @@ async function downloadZip(b: Brief) {
         if (!r.ok) throw new Error();
         const data = new Uint8Array(await r.arrayBuffer());
         const clean = f.name.replace(/[\\/:*?"<>|]+/g, "_");
+        const cat = catByPath.get(f.path);
         out.push({
-          name:
-            f.kind === "logo"
+          name: cat
+            ? `categories/${String(++n).padStart(2, "0")}-${cat.replace(/[\\/:*?"<>|]+/g, "_")}${clean.match(/\.[^.]+$/)?.[0] || ""}`
+            : f.kind === "logo"
               ? `logo/${clean}`
               : `${f.kind === "review" ? "reviews" : f.kind === "doc" ? "docs" : f.kind === "audio" ? "audio" : "images"}/${String(++n).padStart(2, "0")}-${clean}`,
           data,
@@ -964,7 +972,8 @@ function StoreSections({
   urls: Record<string, string>;
   err: string;
 }) {
-  const imgs = b.files?.filter((f) => f.kind === "image") || [];
+  const imgs =
+    b.files?.filter((f) => f.kind === "image" && !(f.q || "").startsWith("catalog_")) || [];
   const docs = b.files?.filter((f) => f.kind === "doc") || [];
   const audio = b.files?.filter((f) => f.kind === "audio") || [];
   const qLabel = (id: string) =>
@@ -972,7 +981,11 @@ function StoreSections({
     (id === "look_styleNote" ? "איך תרצו שהחנות תיראה" : id);
   const sites = a.sites.filter((s) => s.url.trim());
   const has = (c: BriefAnswers["custom"][number]) =>
-    Array.isArray(c.value) ? c.value.length > 0 : !!c.value.trim();
+    Array.isArray(c.value)
+      ? isCats(c.value)
+        ? parseCats(c.value).some((x) => x.n.trim())
+        : c.value.some((x) => x.trim())
+      : !!c.value.trim();
   const mine = (step: string) =>
     (a.custom || []).filter((c) => c.id.startsWith(`${step}_`) && has(c));
   const Answers = ({ step }: { step: string }) => (
@@ -980,16 +993,45 @@ function StoreSections({
       {mine(step).map((c) => (
         <div key={c.id} className="py-1">
           <p className="text-[13px] text-[color:var(--focus-muted)]">{c.label}</p>
-          {Array.isArray(c.value) ? (
+          {isCats(c.value) ? (
+            <ul className="mt-1 space-y-2">
+              {parseCats(c.value)
+                .filter((x) => x.n.trim())
+                .map((x, i) => (
+                  <li key={i} className="flex items-start gap-2.5">
+                    {x.i && urls[x.i] ? (
+                      <a href={urls[x.i]} target="_blank" rel="noreferrer">
+                        <img
+                          src={urls[x.i]}
+                          alt={x.n}
+                          loading="lazy"
+                          className="size-12 flex-none rounded-lg object-cover"
+                        />
+                      </a>
+                    ) : null}
+                    <div>
+                      <p className="font-medium">{x.n}</p>
+                      {x.s.filter((t) => t.trim()).length > 0 && (
+                        <p className="text-[13px] text-[color:var(--focus-muted)]">
+                          {x.s.filter((t) => t.trim()).join(" • ")}
+                        </p>
+                      )}
+                    </div>
+                  </li>
+                ))}
+            </ul>
+          ) : Array.isArray(c.value) ? (
             <div className="mt-0.5 flex flex-wrap gap-1.5">
-              {c.value.map((x) => (
-                <span
-                  key={x}
-                  className="rounded-full border border-[color:var(--focus-border)] px-2.5 py-0.5 text-[13px]"
-                >
-                  {x}
-                </span>
-              ))}
+              {c.value
+                .filter((x) => x.trim())
+                .map((x) => (
+                  <span
+                    key={x}
+                    className="rounded-full border border-[color:var(--focus-border)] px-2.5 py-0.5 text-[13px]"
+                  >
+                    {x}
+                  </span>
+                ))}
             </div>
           ) : (
             <p className="whitespace-pre-line">{c.value}</p>

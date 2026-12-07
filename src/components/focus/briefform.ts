@@ -4,6 +4,7 @@
  * their choices changed; the owner can add questions of their own.
  * Pure — shared by the client page, the server and the editor.
  * ============================================================ */
+export { isCats, parseCats, catsValue, type CatItem } from "./cats";
 import { ACTIONS, DEADLINES, FEATURES, HIGHLIGHTS, PAGES, TONES } from "./briefcore";
 
 export type StepKey =
@@ -171,7 +172,8 @@ export const FIELD_DEFS: FieldDef[] = [
   { k: "notes", step: "contact", label: "עוד משהו שחשוב שנדע?" },
 ];
 
-export type CustomType = "text" | "long" | "single" | "multi" | "yesno" | "docs" | "photos";
+export type CustomType =
+  "text" | "long" | "single" | "multi" | "yesno" | "docs" | "photos" | "cats" | "list";
 export const CUSTOM_TYPES: Record<CustomType, string> = {
   text: "תשובה קצרה",
   long: "תשובה ארוכה (אפשר להקליט)",
@@ -180,6 +182,8 @@ export const CUSTOM_TYPES: Record<CustomType, string> = {
   yesno: "כן / לא",
   docs: "העלאת קבצים (מחירון, אקסל, PDF)",
   photos: "העלאת תמונות",
+  cats: "רשימת קטגוריות (עם תתי קטגוריות ותמונה)",
+  list: "רשימה שמוסיפים לה פריטים",
 };
 
 export interface CustomQ {

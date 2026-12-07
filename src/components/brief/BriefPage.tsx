@@ -16,8 +16,11 @@ import {
   TONES,
 } from "@/components/focus/briefcore";
 import {
+  catsValue,
   FIELD_DEFS,
+  parseCats,
   resolveForm,
+  type CatItem,
   type BriefForm,
   type CustomQ,
   type ResolvedForm,
@@ -220,6 +223,8 @@ interface StoreApi {
   addDocs: (f: File[], q: string) => void;
   addPhotos: (f: File[], q: string) => void;
   importDrive: (url: string, q: string) => Promise<number>;
+  addCatImage: (f: File, q: string) => Promise<string>;
+  removePath: (path: string) => void;
 }
 const StoreCtx = React.createContext<StoreApi | null>(null);
 const first = (s: string) => s.trim().split(/\s+/)[0] || "";
@@ -505,14 +510,19 @@ export default function BriefPage({ id }: { id: string }) {
     setFiles((fs) => fs.map((f) => (f.key === key ? { ...f, ...p } : f)));
 
   /* ---------- uploads ---------- */
-  const startUpload = async (f: UFile, blob: Blob) => {
-    if (preview) return patchFile(f.key, { status: "done", prog: 1, path: `preview/${f.key}` });
+  const startUpload = async (f: UFile, blob: Blob): Promise<string> => {
+    if (preview) {
+      patchFile(f.key, { status: "done", prog: 1, path: `preview/${f.key}` });
+      return `preview/${f.key}`;
+    }
     patchFile(f.key, { status: "up", prog: 0, err: undefined });
     try {
       const path = await uploadFile(id, f.kind, f.name, blob, (p) => patchFile(f.key, { prog: p }));
       patchFile(f.key, { status: "done", prog: 1, path });
+      return path;
     } catch (e) {
       patchFile(f.key, { status: "err", err: (e as Error).message });
+      return "";
     }
   };
 
@@ -569,7 +579,7 @@ export default function BriefPage({ id }: { id: string }) {
       queue.push([f, p.blob]);
     }
     if (kind === "image" && ok.length) set("noPhotos", false);
-    await runQueue(queue, ([f, b]) => startUpload(f, b));
+    await runQueue(queue, async ([f, b]) => void (await startUpload(f, b)));
   };
 
   /** price lists / product sheets (store questionnaire) */
@@ -594,7 +604,27 @@ export default function BriefPage({ id }: { id: string }) {
     ]);
     for (const [f, b] of queue) raw.current.set(f.key, b);
     setFiles((fs) => [...fs, ...queue.map(([f]) => f)]);
-    await runQueue(queue, ([f, b]) => startUpload(f, b));
+    await runQueue(queue, async ([f, b]) => void (await startUpload(f, b)));
+  };
+
+  /** one picture for a category: returns its stored path ("" if the upload failed) */
+  const addCatImage = async (file: File, q: string): Promise<string> => {
+    if (!isPhoto(file)) return "";
+    const p = await preparePhoto(file);
+    const f: UFile = {
+      key: rid(),
+      name: p.name,
+      kind: "image",
+      size: p.blob.size,
+      type: p.type,
+      status: "up",
+      prog: 0,
+      thumb: p.thumb,
+      q,
+    };
+    raw.current.set(f.key, p.blob);
+    setFiles((fs) => [...fs, f]);
+    return startUpload(f, p.blob);
   };
 
   /** a voice recording, kept next to its transcript */
@@ -947,6 +977,8 @@ export default function BriefPage({ id }: { id: string }) {
           addDocs: (f, q) => void addDocs(f, q),
           addPhotos: (f, q) => void addPhotos(f, "image", q),
           importDrive: (u, q) => importDrive(u, "image", q),
+          addCatImage,
+          removePath: (p) => setFiles((fs) => fs.filter((f) => f.path !== p)),
         }}
       >
         <div className={`bf ${kb ? "kb" : ""}`}>
@@ -1514,20 +1546,7 @@ export default function BriefPage({ id }: { id: string }) {
                             אתרים שאהבתם, ובעיקר <u>מה אהבתם בהם</u>, עוזרים לנו לדייק את העיצוב
                             יותר מכל דבר אחר. גם מתחום אחר, גם מחנויות וגם מחו״ל.
                           </p>
-                          <p>
-                            אין לכם עכשיו? כדאי לחפש ולשלוח לי בוואטסאפ. אפשר לצלם מסך או להדביק
-                            קישורים, ונמשיך משם.
-                          </p>
-                          <a
-                            className="bf-star-wa"
-                            href={`https://wa.me/972527926282?text=${encodeURIComponent(
-                              `היי${owner ? " " + owner : ""}, אלה אתרי ההשראה שלי${a.business ? ` (${a.business})` : ""}:`,
-                            )}`}
-                            target="_blank"
-                            rel="noreferrer"
-                          >
-                            שליחה בוואטסאפ
-                          </a>
+                          <p>אין לכם עכשיו? לא נורא. אפשר לחפש בהמשך ולשלוח אליי בוואטסאפ.</p>
                         </aside>
                         <Fq k="sites" optional>
                           <div className="bf-group">
@@ -2157,6 +2176,10 @@ function CustomField({
         <Text value={text} onChange={onChange} />
       ) : q.type === "long" ? (
         <Area value={text} onChange={onChange} rows={3} mic={mic} qid={q.id} />
+      ) : q.type === "cats" ? (
+        <CatsField q={q} value={value} onChange={onChange} />
+      ) : q.type === "list" ? (
+        <ListField value={list} onChange={onChange} />
       ) : q.type === "docs" && st ? (
         <>
           <Drop
@@ -2200,6 +2223,167 @@ function CustomField({
         />
       )}
     </Q>
+  );
+}
+
+/** a list the client builds one item at a time (links, and so on) */
+function ListField({ value, onChange }: { value: string[]; onChange: (v: string[]) => void }) {
+  const labelled = React.useContext(QLabel);
+  const rows = value.length ? value : [""];
+  return (
+    <>
+      <div className="bf-group">
+        {rows.map((v, i) => (
+          <div className="bf-row1" key={i}>
+            <input
+              className="bf-in"
+              aria-labelledby={labelled || undefined}
+              dir="auto"
+              inputMode="url"
+              autoCapitalize="none"
+              enterKeyHint="next"
+              value={v}
+              placeholder="הדביקו כאן"
+              onChange={(e) => onChange(rows.map((x, j) => (j === i ? e.target.value : x)))}
+            />
+            {rows.length > 1 && (
+              <Del label="הסרה" onClick={() => onChange(rows.filter((_, j) => j !== i))} />
+            )}
+          </div>
+        ))}
+      </div>
+      {rows.length < 12 && (
+        <button className="bf-add" onClick={() => onChange([...rows, ""])}>
+          הוספה
+        </button>
+      )}
+    </>
+  );
+}
+
+/** categories one at a time, each with sub-categories and a picture (online-store questionnaire) */
+function CatsField({
+  q,
+  value,
+  onChange,
+}: {
+  q: CustomQ;
+  value?: string | string[];
+  onChange: (v: string[]) => void;
+}) {
+  const st = React.useContext(StoreCtx);
+  const items = parseCats(value);
+  const rows: CatItem[] = items.length ? items : [{ n: "", s: [] }];
+  const latest = React.useRef(rows);
+  latest.current = rows;
+  const [busy, setBusy] = React.useState(-1);
+  const save = (l: CatItem[]) => onChange(catsValue(l));
+  const patch = (i: number, p: Partial<CatItem>) =>
+    save(latest.current.map((c, j) => (j === i ? { ...c, ...p } : c)));
+  const pick = async (i: number, file: File) => {
+    if (!st) return;
+    setBusy(i);
+    const old = latest.current[i]?.i;
+    const path = await st.addCatImage(file, q.id);
+    setBusy(-1);
+    if (!path) return;
+    if (old) st.removePath(old);
+    patch(i, { i: path });
+  };
+  return (
+    <>
+      <div className="bf-cats">
+        {rows.map((c, i) => {
+          const th = c.i ? st?.files.find((f) => f.path === c.i)?.thumb : undefined;
+          return (
+            <div className="bf-cat" key={i}>
+              <div className="bf-row1">
+                <input
+                  className="bf-in"
+                  value={c.n}
+                  enterKeyHint="next"
+                  placeholder={i === 0 ? "שם הקטגוריה, למשל: שמלות" : "שם הקטגוריה"}
+                  aria-label={`קטגוריה ${i + 1}`}
+                  onChange={(e) => patch(i, { n: e.target.value })}
+                />
+                {rows.length > 1 || c.n ? (
+                  <Del
+                    label="הסרת הקטגוריה"
+                    onClick={() => {
+                      if (c.i) st?.removePath(c.i);
+                      save(rows.filter((_, j) => j !== i));
+                    }}
+                  />
+                ) : null}
+              </div>
+              {c.s.length > 0 && (
+                <div className="bf-cat-subs">
+                  {c.s.map((sub, k) => (
+                    <div className="bf-row1" key={k}>
+                      <input
+                        className="bf-in"
+                        value={sub}
+                        enterKeyHint="next"
+                        placeholder="שם תת הקטגוריה"
+                        aria-label={`תת קטגוריה ${k + 1} של ${c.n || "הקטגוריה"}`}
+                        onChange={(e) =>
+                          patch(i, { s: c.s.map((x, j) => (j === k ? e.target.value : x)) })
+                        }
+                      />
+                      <Del
+                        label="הסרת תת הקטגוריה"
+                        onClick={() => patch(i, { s: c.s.filter((_, j) => j !== k) })}
+                      />
+                    </div>
+                  ))}
+                </div>
+              )}
+              <div className="bf-cat-acts">
+                {c.s.length < 12 && (
+                  <button className="bf-mini" onClick={() => patch(i, { s: [...c.s, ""] })}>
+                    + תת קטגוריה
+                  </button>
+                )}
+                {st && (
+                  <label className="bf-mini">
+                    {busy === i ? "מעלה…" : c.i ? "החלפת תמונה" : "+ תמונה לקטגוריה"}
+                    <input
+                      type="file"
+                      hidden
+                      accept="image/*"
+                      onChange={(e) => {
+                        const f = e.target.files?.[0];
+                        e.target.value = "";
+                        if (f) void pick(i, f);
+                      }}
+                    />
+                  </label>
+                )}
+                {c.i && (
+                  <span className="bf-cat-img">
+                    {th ? <img src={th} alt="" /> : <b>✓</b>}
+                    <button
+                      aria-label="הסרת התמונה"
+                      onClick={() => {
+                        st?.removePath(c.i!);
+                        patch(i, { i: undefined });
+                      }}
+                    >
+                      ×
+                    </button>
+                  </span>
+                )}
+              </div>
+            </div>
+          );
+        })}
+      </div>
+      {rows.length < 30 && (
+        <button className="bf-add" onClick={() => save([...rows, { n: "", s: [] }])}>
+          הוספת קטגוריה
+        </button>
+      )}
+    </>
   );
 }
 

@@ -5,6 +5,7 @@ import assert from "node:assert/strict";
 const F = "../src/components/focus";
 const { STORE_FORM, STORE_STEP_ORDER, STORE_STEP_TITLES } = await import(`${F}/storeform.ts`);
 const { resolveForm, cleanForm, isCustomized } = await import(`${F}/briefform.ts`);
+const { catsValue, parseCats, isCats } = await import(`${F}/cats.ts`);
 const { briefMarkdown, briefPrompt, briefProgress, cleanAnswers, emptyAnswers } = await import(
   `${F}/briefcore.ts`
 );
@@ -102,4 +103,36 @@ test("answers keep the recording-less custom answers, trimmed to the limit", () 
   const many = Array.from({ length: 90 }, (_, i) => ({ id: `x_${i}`, label: "l", value: "v" }));
   const a = cleanAnswers({ custom: many });
   assert.ok(a.custom.length <= 60);
+});
+
+test("categories: sub-categories and a picture travel in the answer and read well in the summary", () => {
+  const v = catsValue([
+    { n: "שמלות", s: ["ארוכות", "קצרות"], i: "u/b/image/a.jpg" },
+    { n: "", s: [] },
+    { n: "תיקים", s: [] },
+  ]);
+  assert.ok(isCats(v));
+  assert.equal(parseCats(v)[0].s.length, 2);
+  const a = cleanAnswers({ custom: [{ id: "catalog_cats", label: "קטגוריות", value: v }] });
+  assert.equal(parseCats(a.custom[0].value).length, 3, "survives cleaning");
+  const md = briefMarkdown({
+    kind: "store",
+    client: "x",
+    business: "x",
+    answers: { ...emptyAnswers(), custom: a.custom },
+    files: [
+      {
+        path: "u/b/image/a.jpg",
+        name: "a.jpg",
+        kind: "image",
+        size: 1,
+        type: "",
+        q: "catalog_cats",
+      },
+    ],
+  });
+  assert.match(md, /שמלות \(תתי קטגוריות: ארוכות, קצרות\)/);
+  assert.match(md, /- תיקים/);
+  assert.match(md, /תיקיית categories/);
+  assert.ok(!md.includes('{"n"'));
 });

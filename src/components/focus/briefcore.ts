@@ -2,6 +2,7 @@
  * Website brief — pure helpers shared by the client page,
  * the owner's panel and the server (no DOM, no store).
  * ============================================================ */
+import { isCats, parseCats } from "./cats";
 import { STORE_STEP_TITLES } from "./storeform";
 import type { Brief, BriefAnswers } from "./types";
 
@@ -80,7 +81,7 @@ export function cleanAnswers(raw: unknown): BriefAnswers {
     .map((c: Record<string, unknown>) => ({
       id: str(c.id, 40),
       label: str(c.label, 200),
-      value: Array.isArray(c.value) ? strs(c.value, 30, 200) : str(c.value, 4000),
+      value: Array.isArray(c.value) ? strs(c.value, 40, 1200) : str(c.value, 4000),
     }));
   out.faq = (Array.isArray(r.faq) ? r.faq : [])
     .slice(0, 30)
@@ -279,8 +280,27 @@ type BriefLike = Pick<Brief, "client" | "business" | "answers" | "files"> & {
   kind?: Brief["kind"];
 };
 
-const hasValue = (v: string | string[]) => (Array.isArray(v) ? v.length > 0 : !!v.trim());
-const valueText = (v: string | string[]) => (Array.isArray(v) ? v.join(", ") : v.trim());
+const hasValue = (v: string | string[]) =>
+  Array.isArray(v)
+    ? isCats(v)
+      ? parseCats(v).some((c) => c.n.trim())
+      : v.some((x) => x.trim())
+    : !!v.trim();
+const valueText = (v: string | string[]) => {
+  if (!Array.isArray(v)) return v.trim();
+  if (isCats(v))
+    return parseCats(v)
+      .filter((c) => c.n.trim())
+      .map((c) => {
+        const subs = c.s.map((x) => x.trim()).filter(Boolean);
+        return `\n  - ${c.n.trim()}${subs.length ? ` (תתי קטגוריות: ${subs.join(", ")})` : ""}${c.i ? " [יש תמונה]" : ""}`;
+      })
+      .join("");
+  return v
+    .map((x) => x.trim())
+    .filter(Boolean)
+    .join(", ");
+};
 
 /** the answers to a step's own questions ("catalog_cats" → catalog), as markdown lines */
 function customLines(a: BriefAnswers, step: string): string {
@@ -298,7 +318,7 @@ function storeMarkdown(b: BriefLike): string {
   const a = { ...emptyAnswers(), ...(b.answers || {}) };
   const files = b.files || [];
   const logo = files.filter((f) => f.kind === "logo");
-  const imgs = files.filter((f) => f.kind === "image");
+  const imgs = files.filter((f) => f.kind === "image" && !(f.q || "").startsWith("catalog_"));
   const docs = files.filter((f) => f.kind === "doc");
   const audio = files.filter((f) => f.kind === "audio");
   const sites = a.sites.filter((s) => s.url.trim());
@@ -334,7 +354,14 @@ function storeMarkdown(b: BriefLike): string {
     inspo += `- ${s.url.trim()}${s.note.trim() ? ` — ${s.note.trim()}` : ""}\n`;
   inspo += line("מה לא לעשות", a.avoid) + customLines(a, "inspo");
   md += sec(STORE_STEP_TITLES.inspo, inspo);
-  md += sec(STORE_STEP_TITLES.catalog, customLines(a, "catalog"));
+  const catImgs = files.filter((f) => f.kind === "image" && (f.q || "").startsWith("catalog_"));
+  md += sec(
+    STORE_STEP_TITLES.catalog,
+    customLines(a, "catalog") +
+      (catImgs.length
+        ? `- ${catImgs.length} תמונות קטגוריות בקובץ ה-ZIP (תיקיית categories)\n`
+        : ""),
+  );
   let prod = customLines(a, "products");
   if (docs.length) prod += `- ${docs.length} קבצי מוצרים/מחירון בקובץ ה-ZIP (תיקיית docs)\n`;
   if (imgs.length) prod += `- ${imgs.length} תמונות בקובץ ה-ZIP (תיקיית images)\n`;

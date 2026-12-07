@@ -16,21 +16,22 @@ export type Database = {
     Tables: {
       focus_state: {
         Row: {
-          data: Json
+          data: NonNullable<Json>
           device: string | null
           updated_at: string
           user_id: string
           webhook_token: string
         }
+        ComputedFields: never
         Insert: {
-          data?: Json
+          data?: NonNullable<Json>
           device?: string | null
           updated_at?: string
           user_id: string
           webhook_token?: string
         }
         Update: {
-          data?: Json
+          data?: NonNullable<Json>
           device?: string | null
           updated_at?: string
           user_id?: string
@@ -42,15 +43,16 @@ export type Database = {
         Row: {
           id: string
           kind: string
-          payload: Json
+          payload: NonNullable<Json>
           processed_at: string | null
           received_at: string
           user_id: string
         }
+        ComputedFields: never
         Insert: {
           id?: string
           kind: string
-          payload: Json
+          payload: NonNullable<Json>
           processed_at?: string | null
           received_at?: string
           user_id: string
@@ -58,7 +60,7 @@ export type Database = {
         Update: {
           id?: string
           kind?: string
-          payload?: Json
+          payload?: NonNullable<Json>
           processed_at?: string | null
           received_at?: string
           user_id?: string
